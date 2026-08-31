@@ -144,7 +144,7 @@ Downstream sweep at p5 — p6 1 item extended · code: **nothing obsoleted, one 
 
 - **p6** gained p5's exact shipped surface, plus the two behaviours its operations recipe has to state because neither is obvious: the disarm is unconditional (a `--ff-only` merge moves HEAD without creating a commit, so no post-commit retire hook ever fires and clu's own cleanup is the only thing that removes the marker), and a batch `--approved` arms one approval per plan at each plan's own sha.
 
-**p6 SHIPPED** 2026-08-31 — see below for the commit id. `Ran 2562 tests` / `OK`, basedpyright 0 errors, ruff clean repo-wide. **This was the last phase; every plan-level Done criterion is met and the plan is ready to ship.**
+**p6 SHIPPED** 2026-08-31, commit `1fbdc28`. `Ran 2562 tests` / `OK`, basedpyright 0 errors, ruff clean repo-wide. **This was the last phase; every plan-level Done criterion is met and the plan is ready to ship.**
 
 **Spec check at p6** — tasks 1/1 evidenced (no task tier) · interfaces conform (`_print_git_health() -> None`, consumed by `cmd_doctor` only, as approved) · 1 uncovered file, `end_of_line/skills_manifest.json`, resolved as a planning defect — `tests/test_skill_sync.py` hard-fails when a bundled skill's hash is missing from it, so editing the skill without regenerating leaves the suite red, and nothing in the plan said so · +2 files re-evidenced after the review fix and the help-string decision (`docs/operations.md`, `end_of_line/cli.py`), scope revalidated
 
@@ -153,7 +153,7 @@ Downstream sweep at p6 — no unshipped shards remain, so the shard half is vacu
 - **The stale `clu validate --help` string was decided rather than asked.** The worker correctly STOPPED on it as a user-visible surface the phase does not name; the master's own Done criterion ("every doc line describing the scratch-worktree merge is correct") settles it, `cli.py` was already in Work, and no test asserted the old wording.
 - **Recorded for any future phase:** a bundled `SKILL.md` edit requires regenerating `end_of_line/skills_manifest.json`, or the suite goes red. This is now written into p6's findings because the only existing warning is inside the generator's docstring.
 
-**PLAN COMPLETE.** All six phases shipped: `24047a5` → `1cb9fbe` → `7249aa9` → `7178584` → `1a7de7b` → this commit. Next step is `/plan ship honest-dry-merge`, which walks the parking lot and archives the master and all six shards together.
+**PLAN COMPLETE.** All six phases shipped: `24047a5` → `1cb9fbe` → `7249aa9` → `7178584` → `1a7de7b` → `1fbdc28`. Next step is `/plan ship honest-dry-merge`, which walks the parking lot and archives the master and all six shards together.
 
 
 ## Goal
