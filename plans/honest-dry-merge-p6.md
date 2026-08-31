@@ -56,10 +56,14 @@ See the master `plans/honest-dry-merge.md`. The decisions binding this phase:
 
 ## Done criteria
 
+- **Carried in from p2's sweep — every value this phase newly produces has a named READER, proved by a test that fails when the reader is removed.** State the mutation and both pass counts. p2 shipped a field the engine filled on every clean merge and that no printer ever read: collected, then dropped, with the code reading as though it were handled. A new `EVENT_*` constant that nothing emits, a notify kind nothing renders, a marker nothing consumes and an exit code nothing returns all fail the same way and all look complete in a diff.
+
 - `rg -n "textual_conflict|suite_failed" docs/ README.md end_of_line/skills/` returns no line that lists the outcome set without the fourth value — run it and paste the output.
 - `rg -n "worktree" docs/reference.md docs/architecture.md docs/operations.md end_of_line/skills/` returns no line describing the dry merge as creating a scratch worktree unconditionally; the remaining mentions are the suite-execution case and the durable plan worktrees, which are unchanged. The `end_of_line/skills/` path is in this check deliberately — the bundled skill is executed by workers, so a stale line there is the highest-cost one in the set.
 - `clu doctor` reports the git version and flags anything below **2.38** — not a higher threshold.
 - `clu doctor` prints the git version and, on this machine (2.55.0), reports it as satisfying the floor — run it and paste the line. Confirmed this session that `clu doctor` currently has no git line at all, so this is genuinely new output rather than an existing one being re-checked.
+
+**Carried in from p2's sweep — the floor is 2.38 and it is now CLOSED, do not re-derive it.** p2's worker flagged that the engine had come to depend on `merge-tree --name-only`, which no RelNotes from 2.38 to 2.43 mentions, and warned the floor might therefore be wrong. Checked against `git-merge-tree(1)` **as published for 2.38.0 itself** (https://git-scm.com/docs/git-merge-tree/2.38.0), which lists both flags the engine uses: `-z` ("end each filename with a NUL character rather than newline… Also begin the messages section with a NUL character instead of a newline") and `--name-only` ("do not list filenames multiple times if they have multiple conflicting stages"). RelNotes silence was silence about RelNotes, not about the option. **Write 2.38 and do not raise it.**
 - A doctor run with a stubbed below-floor version flags it.
 - `docs/operations.md` carries a `clu ship --approved` recipe an operator can follow without reading the source. (The `clu ship --help` text itself is produced by p5's argparse registration and is asserted there, not here — this criterion covers the documentation only.)
 - `python3 -m unittest discover -s tests` green, pass count reported; `clu verify` green, since it runs basedpyright and `partest` does not.

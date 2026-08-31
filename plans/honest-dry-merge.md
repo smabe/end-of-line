@@ -8,7 +8,7 @@
 - If it fails: STOP. If the fixtures cannot be made hook-independent, the whole plan has no gate to prove itself against and the approach must be rethought before p2.
 - Shard: `plans/honest-dry-merge-p1.md`
 
-**Phase p2 — commit-free mergeability engine**
+**Phase p2 — commit-free mergeability engine** — **SHIPPED**
 - Enters when: p1 committed and the suite is green.
 - Done signal: `attempt_merge` creates no commit and materialises no worktree unless a test command is configured; a merge that fails for a non-conflict reason returns the new `merge_error` outcome rather than `textual_conflict`; every reader of the outcome vocabulary handles it.
 - If it fails: no gate — fix-forward within the phase.
@@ -91,21 +91,38 @@ Fixes, named (pass 2 — after the restructure):
 
 **Recorded as uncheckable, not closed:** the raw-bytes hex-dump claim about `merge-tree`'s informational section; the delete/modify multi-stage and `file~branch` synthesized-path claims in p2's Failure modes; `git worktree add` from an unreferenced `commit-tree` OID; and `git merge --abort` failing with no merge in progress. The environment's own commit guard blocks re-probing the last two. None is load-bearing: the `-z` requirement stands on `core.quotePath` alone, and the rest are worker guidance rather than design premises.
 
-**p1 SHIPPED** 2026-08-30 — see below for the commit id. The suite is green for the first time in this plan: `Ran 2492 tests` / `OK (expected failures=1)`. The one expected failure is p1's bad-ref test, and p2 removes its decorator.
+**p1 SHIPPED** 2026-08-30, commit `24047a5`. The suite is green for the first time in this plan: `Ran 2492 tests` / `OK (expected failures=1)`. The one expected failure is p1's bad-ref test, and p2 removes its decorator.
+
+**Environment change made at p1's commit, with the operator's explicit approval:** the repo-local `core.hooksPath` was unset (`git config --unset core.hooksPath`). It had pointed at this repo's own `.git/hooks`, which overrode the machine-wide review gate and made `end-of-line` exempt from it; the gate has since been tightened to refuse a commit it cannot review, which blocked p1's commit outright. The machine-wide hooks chain into `.git/hooks/<name>` after running, so clu's own `post-checkout` and `post-commit` still fire. **This falsifies the Background finding "This repo is ungated"** — it is gated now. p3's third-conjunct rationale cites end-of-line's ungated state as the local default; that sentence is now historical, and the conjunct itself is unaffected because it tests the repo under check at runtime rather than assuming one. p1's fixtures are unaffected: they live in tmpdirs and inherit the *global* setting, which never changed.
 
 **Spec check at p1** — tasks 1/1 evidenced (no task tier; both Work files changed and nothing else) · interfaces conform (`Produces: none`) · none uncovered
 
-Downstream sweep at p1 — p2 clean (its reference to removing p1's `@unittest.expectedFailure` decorator survives the mechanism change intact) · p3 1 item corrected · p4 1 item corrected · p5 clean · p6 clean · code: nothing pinned — p1 is the first phase, so no earlier phase's shipped source exists to obsolete · no upstream document declared, so no re-read is owed
+Downstream sweep at p1 — p2 clean (its reference to removing p1's `@unittest.expectedFailure` decorator survives the mechanism change intact) · p3 2 items corrected · p4 1 item corrected · p5 clean · p6 clean · code: nothing pinned — p1 is the first phase, so no earlier phase's shipped source exists to obsolete · no upstream document declared, so no re-read is owed
+
+*(The second p3 correction and the Background-findings rewrite were made after the commit, when unsetting `core.hooksPath` falsified this repo's ungated status. They post-date the line above and are described in the environment-change note.)*
 
 The two corrections are the same drift, in the two shards that predicted p1's helper: both said p1 would leave a "constant" for the empty-hooks override, and p1 shipped a **function** (`_disable_hooks(repo)`) because the per-invocation `-c` form the shard sketched cannot reach the `git merge` that `attempt_merge` runs inside its own worktree. p3's lift instruction and p4's Consumes line now name the real symbol and the post-p1 line hints, and p3's claim that `_git` must be lifted is corrected — it is already an alias for `tests/__init__.py`'s `git()`, so there is nothing to lift.
 
-NEXT is **p2**. Read `plans/honest-dry-merge-p2.md` FIRST.
+**p2 SHIPPED** 2026-08-30 — see below for the commit id. `Ran 2511 tests` / `OK`, no expected failures: p1's bad-ref test now passes for real. **The plan's central claim is proved end to end** — in a throwaway repo whose `pre-merge-commit` refuses everything, a real `git merge --no-ff` is rejected with `BLOCKED:` while `attempt_merge` returns `clean`, `rev-list --count --all` is unchanged at 3 before and after, and no scratch worktree is ever created.
 
-Binding decisions for p2, pulled inline so a compaction that drops the shard still leaves them visible:
-- Classify on the tree OID, never on the exit code alone. A genuine conflict exits 1 with a tree OID on stdout; a nonexistent ref also exits 1 with empty stdout; unrelated histories exit 128. OID present + exit 0 → clean; OID present + exit 1 → conflict; no parseable OID → `merge_error`.
-- Never treat an empty conflicted-file list as clean — `git-merge-tree(1)` says so explicitly, and directory-rename conflicts name zero files.
-- A `merge_error` must not author a follow-up plan. The batch gate rule writes a `merge-resolve-*` plan pair for any non-clean outcome today; a merge that could not be evaluated is not a merge to resolve.
-- p1 left direct evidence for p2's error path: a hook-refused real merge and a bad ref produce byte-identical `MergeResult`s under today's engine. See p1's Decisions & findings.
+**Spec check at p2** — tasks 3/3 evidenced · 1 renamed (Task 1's constants, reason recorded), 1 mismatch resolved as a planning defect (Task 3's `Produces: none` shipped `notify.render_gate_error`) · 1 uncovered file, `end_of_line/notify.py`, resolved the same way · +1 file re-evidenced after the review fix (`tests/test_cli_validate.py`), scope revalidated
+
+The two Task 3 findings are one event, not two. The phase required `merge_error` to notify the operator; every notification body in this codebase comes from a `notify.render_*` function, and `render_gate_dirty` cannot be reused because its text hardcodes DIRTY and demands a follow-up path a `merge_error` does not have. So the plan wrote a notify requirement while omitting the only file that can satisfy it. Recorded as a planning defect rather than escalated as an approach switch: the approved behaviour shipped exactly as approved, nothing outside this phase binds to the new helper, and the omission is in the Work list rather than in the design.
+
+Downstream sweep at p2 — p3 1 item corrected · p4 1 item corrected · p5 clean · p6 1 item extended · code: nothing in the source of an earlier phase was obsoleted — p1 shipped only test fixtures, and p2 extended them rather than superseding them (`_install_hook` is the mirror of p1's `_disable_hooks`, and both are still used) · no upstream document declared, so no re-read is owed
+
+- **p3 and p4** both predicted p1's fixture helpers by the wrong shape and the wrong line numbers, and both missed that p2 would build the one they actually need. p2 added `_install_hook`, which arms a hostile hook in a fixture repo — that IS p3's "gated fixture repo whose `pre-merge-commit` exits 1", so p3 now lifts three helpers rather than two and is told not to hand-roll it.
+- **p6** gained the closed git-floor question. p2's worker flagged that the engine now depends on `merge-tree --name-only`, which no RelNotes between 2.38 and 2.43 mentions, and warned the 2.38 floor might be too low. Checked against `git-merge-tree(1)` as published for 2.38.0 itself: both `-z` and `--name-only` are documented there. The floor stands at 2.38 and p6 is told not to re-derive it.
+- **Escalated to every unshipped shard as a Done criterion** (fifth-question class): every value a phase newly produces must have a named READER, proved by a test that fails when the reader is removed. p2 shipped exactly that defect — the engine filled `stderr_tail` on every clean merge and no printer ever read it — and p4 in particular is full of candidates: a new `EVENT_*` constant nothing emits, a notify kind nothing renders, an exit code nothing returns.
+
+NEXT is **p3**. Read `plans/honest-dry-merge-p3.md` FIRST.
+
+Binding decisions for p3, pulled inline so a compaction that drops the shard still leaves them visible:
+- The discriminator is structural, never textual. `githooks(5)`: `pre-merge-commit` does not run when a merge conflicts, so "the merge failed AND the unmerged index is empty" cannot be a conflict. The gate's `BLOCKED:` prose may label the message but must never be the test.
+- Only the `--no-ff` fallback can be refused; `--ff-only` creates no commit, so it never reaches a commit hook.
+- Abort before returning. A refusal leaves `MERGE_HEAD` and a staged merge behind, and nothing in `end_of_line/` aborts a merge today — left uncleaned it trips the canonical-dirty guard and blocks the next ship of *any* unrelated plan.
+- The third conjunct (is a commit hook actually configured for the repo under check?) is not optional and resolves the target repo at runtime. Note this repo's own gated status flipped at p1's commit, so do not reason from it.
+- p1 measured p3's exact scenario: a refused real merge exits 1, leaves `MERGE_HEAD` present with the merge staged, and returns an empty `git diff --diff-filter=U`. See p1's Decisions & findings.
 
 ## Goal
 
@@ -151,7 +168,7 @@ Binding decisions for p2, pulled inline so a compaction that drops the shard sti
 - `end_of_line/dry_merge.py` — P2 — probe rewritten to `merge-tree`/`commit-tree`; worktree only when a suite runs; new outcome.
 - `end_of_line/cli.py` — P2, P3, P4, P5, P6 — outcome readers and the extracted failure-render seam (P2); refusal detection, merge abort, batch-loop stop, new `ExitCode` (P3); archive commit pathspec, durability reorder, rollback, `cmd_archive` reporting (P4); `--approved` flag and marker lifecycle (P5); `clu doctor` git-version check (P6).
 - `end_of_line/cross_plan_rules.py` — P2, P4 — the batch gate rule must not author a merge-resolve follow-up plan for a `merge_error` (P2); `auto_archive_rule` surfaces an archive failure instead of swallowing it, and does not re-notify each tick (P4).
-- `end_of_line/notify.py` — P4 — a new notification kind and renderer for an archive failure.
+- `end_of_line/notify.py` — P2, P4 — `render_gate_error`, the body for a gate that could not be evaluated (P2 — a planning defect, see p2's Task 3); a new notification kind and renderer for an archive failure (P4).
 - `end_of_line/state.py` — P4 — a new `EVENT_*` constant for the archive failure.
 - `tests/test_auto_archive_rule.py` — P4 — the first test in the suite that actually fails an archive commit.
 - `tests/test_worktree_cleanup.py` — P4 — the assertion at `:275-277` currently encodes the false-green re-run as expected behaviour and must change.
@@ -181,7 +198,7 @@ Binding decisions for p2, pulled inline so a compaction that drops the shard sti
 - **A refusal leaves the checkout mid-merge.** Probed: `MERGE_HEAD` and a staged merge survive, and `git diff --diff-filter=U` is empty. Nothing in `end_of_line/` ever aborts a merge — grep for `MERGE_HEAD` and `merge --abort` finds nothing. The wedge then trips the canonical-dirty guard at `cli.py:5673-5687` and `:5842-5856`, blocking the next ship of any unrelated plan.
 - **The gate's approval path is a plain file and is scriptable.** `<gitdir>/code-review-skip-once` containing the current HEAD sha (`git-pre-commit-review-gate.sh:219-231`, honoured at `:443`, documented as the operator route at `:449`). `gitdir` comes from `git rev-parse --absolute-git-dir`, so records are per-worktree. The pre-hook recognises the marker without consuming it; `git-post-commit-retire-marker.sh:186-195` deletes it once a commit moves HEAD. An unused approval therefore never expires on its own.
 - **`_ship_apply_one_direct` checks out main before merging** (`cli.py:5766-5772`), which moves HEAD — so a marker must be armed *after* the checkout, at main's tip.
-- **This repo is ungated; its test fixtures are not.** `end-of-line` sets a repo-local `core.hooksPath` pointing at its own `.git/hooks` (only `post-checkout`, `post-commit`), so the review gate never runs here. Throwaway repos created in tmpdirs inherit the *global* path and are gated, which is why the two fixture modules are red.
+- **This repo WAS ungated; as of p1's commit it is gated, and its test fixtures never were.** Until 2026-08-30 `end-of-line` set a repo-local `core.hooksPath` pointing at its own `.git/hooks` (only `post-checkout`, `post-commit`), so the review gate never ran here — which is what made the two fixture modules red while the repo's own commits sailed through. That setting was unset at p1's commit (see Status), so the machine-wide gate now applies to this checkout and chains into `.git/hooks/` afterwards. Throwaway repos created in tmpdirs still inherit the *global* path and are still gated; that is unchanged and is the condition p1's fixtures neutralise and p2's central observable deliberately arms.
 - **The outcome vocabulary is a published contract**, `docs/contract.md:199` and `docs/reference.md:1720`. Precedent is additive-optional with no `schema_version` bump (`contract.md:171,187,193,247`).
 - **`ExitCode` has no member meaning "a gate refused this"** (`cli.py:277-298`, OK through `QUEUE_CAP = 11`); the enum is append-only.
 - **git floor: 2.38**, corroborated in the local Homebrew `RelNotes/2.38.0.adoc` ("`git merge-tree` learned a new mode where it takes two commits and computes a tree"). An earlier draft also asserted 2.40 for `-z` message parsing; that is **UNVERIFIED** — no local RelNotes from 2.38 through 2.41 mentions it — so the floor this plan states and checks is **2.38 and nothing higher**. The project declares only `requires-python>=3.11` (`pyproject.toml:9`). `cmd_doctor` (`cli.py:3046-3058`) is a `_print_*_health` chain and is the natural home for a version check.

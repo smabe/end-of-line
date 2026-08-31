@@ -41,7 +41,7 @@ See the master `plans/honest-dry-merge.md`. The decisions binding this phase:
 - `tests/test_dry_merge.py` — engine coverage: the clean/conflict/error trichotomy, the no-commit and no-worktree assertions, the directory-rename case, and removal of p1's `@unittest.expectedFailure` decorator now that the bad-ref test passes.
   Edges: modifies the module p1 fixed; 0 production callers.
 - Consumes: none.
-- Produces: `dry_merge._OUTCOME_MERGE_ERROR: str` and the public re-export the other tasks compare against — export the outcome constants so callers stop using bare literals. Proposed: `dry_merge.OUTCOME_CLEAN`, `OUTCOME_TEXTUAL_CONFLICT`, `OUTCOME_SUITE_FAILED`, `OUTCOME_MERGE_ERROR`, each `str`. `MergeResult` unchanged.
+- Produces: `dry_merge.OUTCOME_CLEAN`, `OUTCOME_TEXTUAL_CONFLICT`, `OUTCOME_SUITE_FAILED`, `OUTCOME_MERGE_ERROR`, each a module-level `str`. `MergeResult` unchanged. **(Shipped spelling, corrected from the draft.** This line originally proposed a private `_OUTCOME_MERGE_ERROR` *alongside* the four public names. All four shipped public and the private spellings were deleted rather than carrying two names for one decision; the private constants had no importers anywhere in the repo, so nothing a caller passes or receives changed. Reason recorded here per the rename carve-out.)
 
 ### Task 2 — the CLI readers and the render seam
 
@@ -66,10 +66,12 @@ See the master `plans/honest-dry-merge.md`. The decisions binding this phase:
 - `end_of_line/cross_plan_rules.py` — give `merge_error` its own branch. Today `:440` takes the else for any non-clean outcome and `:356` picks remediation wording with `"the failing tests" if outcome == "suite_failed" else "the conflicting files"`. A `merge_error` must notify the operator that the gate could not be evaluated, and must not write a follow-up plan.
   Existing symbols: `_write_followup_plan_pair` (`:319-362`), `gate_result_base` (`:429-434`), `notify.KIND_GATE_DIRTY` / `render_gate_dirty` (`:457`).
   Edges: modifies an existing rule; 1 caller — the rule registry at `:471`. `ready_to_ship_rule` (`:474-541`) does not read `gate_result` at all, verified by full read, so it is unaffected.
+- `end_of_line/notify.py` — **PLANNING DEFECT, added during execution.** Every notification body in `cross_plan_rules.py` comes from a `notify.render_*` function, so "notify the operator that the gate could not be evaluated" was never buildable without a renderer here; the plan should have seen that when it wrote the notify requirement into Task 3. `render_gate_dirty` cannot be reused — its text hardcodes DIRTY and demands a follow-up path that a `merge_error` by definition does not have, so reusing it would reproduce the false alarm at the notification layer. The existing `KIND_GATE_DIRTY` kind is reused, so no new notification kind and no contract change. The master's Files-touched entry for this file was already tagged P4; it is now P2, P4.
+  Edges: modifies an existing module; 1 new caller, the `merge_error` branch in `cross_plan_rules.py`, added by this same task. `render_gate_dirty` is untouched and its callers are unaffected.
 - `tests/test_dry_merge_gate_rule.py` — a `merge_error` must not author a follow-up plan pair. This module also mocks `attempt_merge`.
   Edges: modifies an existing module; 0 production callers.
 - Consumes: the outcome constants produced by Task 1; `notify.render_gate_dirty(batch_id, outcome, path) -> str` (`cross_plan_rules.py:457`).
-- Produces: none.
+- Produces: `notify.render_gate_error(batch_id: str, detail: str) -> str` — **corrected from `none`.** Consumed only by the `merge_error` branch in `cross_plan_rules.py`, in this same phase; no later phase binds to it. Recorded as a planning defect rather than an approach switch, because the approved behaviour ("notify the operator that the gate could not be evaluated") shipped exactly as written — what the plan omitted was the one helper that any notification in this codebase requires.
 
 ## Decisions & findings
 
@@ -82,6 +84,36 @@ See the master `plans/honest-dry-merge.md`. The decisions binding this phase:
 - **Rationale:** The from-scratch shape research proposed splitting mergeability from suite execution into two public functions. The internal restructure already achieves the property that mattered — the mergeability answer no longer depends on a checkout — while leaving six call sites and a documented contract untouched.
 - **Alternatives considered:** Public `check_mergeable` + `run_suite_on` — rejected on caller benefit: no existing caller wants one without the other, and `--no-suite` is already expressed by passing `test_command=None`. Revisit if a second caller ever wants mergeability alone.
 - **Evidence:** the six call sites; `cli.py:5568` (`test_cmd = None if args.no_suite else cfg.test_command`).
+
+### Finding: this shard's parse sketch was WRONG and would have shipped garbage to the operator
+The Work said `conflict_files = stdout NUL-split, deduped`. `merge-tree` emits an *informational messages* section on the same stdout after the conflicted-file list, and under `-z` it is a NUL-separated stream of record counts, paths, conflict-type labels and prose. A naive split turns all of that into "conflicting files". Measured at git 2.55.0, a directory-rename split produced `['1', 'x', 'CONFLICT(directory rename unclear split)', 'CONFLICT (directory rename split): Unclear where to rename x to...']` where the correct answer is the empty list — so the phase's own zero-named-files Done criterion would have passed with a four-element list had the sketch been followed literally. What separates the sections is documented and probed: under `-z` the messages section *begins* with a NUL, so an empty field terminates the file list. `_parse_merge_tree_output` stops there.
+
+### Finding: the OID terminator and the flag floor, both closed this session
+Probed directly (`git merge-tree --write-tree -z --name-only HEAD HEAD | od -c`): the tree OID is terminated by `\0`, not `\n`, so splitting the whole stdout on NUL and matching field 0 is sound. Separately, the `git-merge-tree(1)` documentation **for 2.38.0 itself** lists both `-z` ("end each filename with a NUL character rather than newline… begin the messages section with a NUL character") and `--name-only` ("do not list filenames multiple times if they have multiple conflicting stages"). That closes two things at once: the plan's 2.38 floor covers every flag p2 uses, and the delete/modify multi-stage duplication this shard listed as UNCITED is now cited — `--name-only` de-duplicates by contract, and the engine's own dedupe is belt-and-braces.
+
+### Finding: a refused `post-checkout` leaves the worktree REGISTERED
+`git worktree add` runs the hook after checking out and registering, so the hook's non-zero exit surfaces as rc 1 *with the worktree fully created*. The failure path must therefore still run teardown, and it does — the early return sits inside the `try`. Anyone who later "optimises" by skipping teardown when the add reports failure leaks a registered worktree.
+
+### Finding: `--no-messages` exists and was deliberately NOT used
+It suppresses the messages section entirely, which would make the naive parse correct. Rejected: an unknown option is rc 129, which would turn *every* merge into `merge_error` on an older git, and `--no-messages` does not appear in the local RelNotes for 2.38-2.43. The engine stays on exactly the flags whose presence at the floor is confirmed above.
+
+### Finding: `merge_error` must still stamp `gate_result`
+This shard named only "notify" and "don't write a plan". Not stamping would make the rule return a `RuleResult` on every tick — re-notifying forever and, under one-tick-one-action, starving every lower-priority rule. It is stamped, and `test_gate_merge_error_does_not_re_notify_on_the_same_shas` locks that in.
+
+### Finding: `render_gate_dirty` could not be reused, which is why `notify.py` entered this phase
+Its text is `Batch X dry-merge DIRTY (outcome). Follow-up: <path>` — it hardcodes the very word this plan exists to stop misusing, and it requires a follow-up path that by definition does not exist for a `merge_error`. Reusing it would have reproduced the false alarm at the notification layer. See the planning-defect note in Work.
+
+### Finding: exit codes, probed
+Clean → rc 0, stdout `<OID>NUL`. Conflict → rc 1 with OID. Bad ref → rc 1, **empty stdout**, stderr `merge-tree: <ref> - not something we can merge`. Unrelated histories → rc 128, empty stdout. The locked decision did not say what to do with an OID present at rc 128; anything outside `{0, 1}` routes to `merge_error`, since `git-merge-tree(1)` states the output is unspecified for errors.
+
+### Finding: `rev-list --count --all` does not count the chained commits
+So the no-commit Done criterion holds as written — but it holds because the commits are *unreferenced*, not because none are created. One commit object per branch is still written and left for git's gc, exactly as this shard's Failure modes describe.
+
+### Finding: only one module reads `gate_result` in code
+`cross_plan_rules.py` is the sole producer and consumer; the dashboards do not branch on it. The remaining references are in `docs/architecture.md` and `docs/contract.md`, which p6 owns.
+
+### Review finding, FIXED in this phase: advisories were carried and shown to nobody
+`/code-review` found that `stderr_tail` was read in exactly one place in `cli.py` — inside `_render_merge_failure`, which only the non-clean path calls. So the advisories this phase went to trouble to stop discarding were collected by the engine and never displayed: an operator would read an unqualified `clean` for a merge git itself flagged, and the code would read as though it were handled. Fixed with `_print_merge_advisories(result)` at all five clean paths, covered by `tests/test_cli_validate.py::ValidateMergeErrorTests::test_clean_result_still_surfaces_what_git_warned_about`, which was mutation-checked (no-op the helper → 1 failure; restore → pass).
 
 ## Failure modes to anticipate
 

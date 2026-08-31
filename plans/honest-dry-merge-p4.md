@@ -62,7 +62,7 @@ See the master `plans/honest-dry-merge.md`. The decisions binding this phase:
   Edges: modifies an existing module; 0 production callers.
 - `tests/test_worktree_cleanup.py` — update the assertion at `:275-277` that encodes the false-green re-run. It must now assert the honest outcome rather than `ExitCode.OK`.
   Edges: modifies an existing module; 0 production callers. This is the one place a Done criterion of this phase requires changing an assertion that currently passes — call it out in the commit message so it is not mistaken for a regression.
-- Consumes: everything Tasks 1 and 2 produce; the fixture helpers p1 made hook-independent, which p3 lifted to `tests/__init__.py` — `_make_tmp_repo` (`tests/test_dry_merge.py:40-55` as of p1's commit) and `_disable_hooks(repo: Path) -> None` (`:23-37` as of p1's commit). p1 shipped that override as a FUNCTION, not the constant an earlier draft of this line predicted; `_git` was never lifted because it is already an alias for `tests/__init__.py`'s `git()`. `tests/test_auto_archive_rule.py` already asserts a clean index via `git diff --cached --quiet` at `:232-237` and already asserts on `RuleResult.notifies` at `:171-173`; follow both patterns rather than inventing new ones.
+- Consumes: everything Tasks 1 and 2 produce; the three fixture helpers p3 lifted to `tests/__init__.py` — `_make_tmp_repo() -> Path`, `_disable_hooks(repo: Path) -> None` and `_install_hook(repo: Path, name: str, body: str) -> None` (originally `tests/test_dry_merge.py:58-74`, `:25-40` and `:42-56` as of p2's commit). p1 shipped the override as a FUNCTION, not the constant an earlier draft of this line predicted, and p2 added `_install_hook` as its hostile-hook mirror; `_git` was never lifted because it is already an alias for `tests/__init__.py`'s `git()`. `tests/test_auto_archive_rule.py` already asserts a clean index via `git diff --cached --quiet` at `:232-237` and already asserts on `RuleResult.notifies` at `:171-173`; follow both patterns rather than inventing new ones.
 - Produces: none.
 
 ## Decisions & findings
@@ -87,6 +87,8 @@ See the master `plans/honest-dry-merge.md`. The decisions binding this phase:
 - `cmd_unregister_all_archived` (`cli.py:2344`) treats a missing master plan file as proof a plan is archived, so it would prune a half-archived plan. Rollback removes the state that makes this reachable; do not also rewrite that command here.
 
 ## Done criteria
+
+- **Carried in from p2's sweep — every value this phase newly produces has a named READER, proved by a test that fails when the reader is removed.** State the mutation and both pass counts. p2 shipped a field the engine filled on every clean merge and that no printer ever read: collected, then dropped, with the code reading as though it were handled. A new `EVENT_*` constant that nothing emits, a notify kind nothing renders, a marker nothing consumes and an exit code nothing returns all fail the same way and all look complete in a diff.
 
 - In a fixture repo with a `pre-commit` that refuses everything, an auto-archive attempt leaves `git status --porcelain` EMPTY and the plan files at their original `plans/` paths — run it and paste both. This is the phase's central observable.
 - After that failed attempt: the plan is still in the registry, its events are still in the hot table, and its worktree record is intact — asserted individually, not as one aggregate.

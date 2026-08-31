@@ -276,6 +276,19 @@ def render_gate_dirty(batch_id: str, outcome: str, follow_up_path: str) -> str:
     return f"Batch {batch_id} dry-merge DIRTY ({outcome}). Follow-up: {follow_up_path}"
 
 
+def render_gate_error(batch_id: str, detail: str) -> str:
+    """A gate that could not be evaluated at all.
+
+    Not a dirty merge and not something anyone can go and resolve, so there is
+    no follow-up plan to point at — what git said is the whole message.
+    """
+    reason = " ".join(detail.split())[:300] or "git gave no reason"
+    return (
+        f"Batch {batch_id} dry-merge could not be evaluated — no conflict "
+        f"found and nothing to resolve. git said: {reason}"
+    )
+
+
 def render_plan_auto_archived(slug: str, branch: str) -> str:
     return f"Auto-archived {slug} (branch {branch} merged to origin/main)"
 

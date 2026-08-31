@@ -69,6 +69,8 @@ See the master `plans/honest-dry-merge.md`. The decisions binding this phase:
 
 ## Done criteria
 
+- **Carried in from p2's sweep — every value this phase newly produces has a named READER, proved by a test that fails when the reader is removed.** State the mutation and both pass counts. p2 shipped a field the engine filled on every clean merge and that no printer ever read: collected, then dropped, with the code reading as though it were handled. A new `EVENT_*` constant that nothing emits, a notify kind nothing renders, a marker nothing consumes and an exit code nothing returns all fail the same way and all look complete in a diff.
+
 - In a fixture repo with a refusing `pre-merge-commit` and a branch that cannot fast-forward, `clu ship --plan <slug> --direct --yes --approved` completes the merge and pushes. This is the end-to-end proof of the requested outcome. **Exercise it through `tests/test_ship_apply_direct.py`** for the reason p3's Done criteria give: this machine's own commit guard blocks ad hoc shell invocations that look like an unreviewed merge, while a single `python3 -m unittest` call does not expose them. Paste the test output.
 - After that successful run, `<gitdir>/code-review-skip-once` does not exist.
 - After a run where the merge fails for a reason other than the gate, the marker also does not exist.

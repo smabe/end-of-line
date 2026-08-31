@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from end_of_line import cross_plan_rules, notify
+from end_of_line import cross_plan_rules, dry_merge, notify
 from end_of_line import state as st
 from end_of_line.cross_plan_rules import (
     ProjectPlan,
@@ -182,6 +182,74 @@ class TestGateIntegration(_GateRuleBase):
 
         queue_path = self.project / "plans" / ".orchestrator" / "queue.json"
         self.assertFalse(queue_path.exists())
+
+    def test_gate_merge_error_writes_no_followup_plan(self) -> None:
+        """A merge nobody could evaluate is not a merge for anybody to resolve.
+
+        The old else-branch took any non-clean outcome, so an unevaluable gate
+        wrote a `merge-resolve-*` plan pair to disk and a worker was later
+        dispatched to go and resolve conflicts that were never found.
+        """
+        pa = _make_done_plan(self.project, "plan-a", batch_id="b1", branch="clu/plan-a")
+        pb = _make_done_plan(self.project, "plan-b", batch_id="b1", branch="clu/plan-b")
+
+        plans_dir = self.project / "plans"
+        before = sorted(entry.name for entry in plans_dir.iterdir())
+
+        broken = MergeResult(
+            outcome=dry_merge.OUTCOME_MERGE_ERROR,
+            stderr_tail="merge-tree: clu/plan-b - not something we can merge",
+            merged_branches=["clu/plan-a", "clu/plan-b"],
+            base_sha="abc123",
+        )
+        with mock.patch("end_of_line.dry_merge.attempt_merge", return_value=broken):
+            result = run_rules(self.project.resolve(), [pa, pb])
+
+        self.assertIsNotNone(result)
+        self.assertEqual(sorted(entry.name for entry in plans_dir.iterdir()), before)
+        self.assertEqual(list(plans_dir.glob("merge-resolve-*.md")), [])
+
+        data_a = st.load(pa.state_path)
+        self.assertEqual(data_a["gate_result"]["outcome"], dry_merge.OUTCOME_MERGE_ERROR)
+        self.assertNotIn("follow_up_plan", data_a["gate_result"])
+
+    def test_gate_merge_error_tells_the_operator_it_could_not_evaluate(self) -> None:
+        pa = _make_done_plan(self.project, "plan-a", batch_id="b1", branch="clu/plan-a")
+        pb = _make_done_plan(self.project, "plan-b", batch_id="b1", branch="clu/plan-b")
+
+        broken = MergeResult(
+            outcome=dry_merge.OUTCOME_MERGE_ERROR,
+            stderr_tail="merge-tree: clu/plan-b - not something we can merge",
+            merged_branches=["clu/plan-a", "clu/plan-b"],
+            base_sha="abc123",
+        )
+        with mock.patch("end_of_line.dry_merge.attempt_merge", return_value=broken):
+            result = run_rules(self.project.resolve(), [pa, pb])
+
+        assert result is not None
+        bodies = [body for kind, body in result.notifies if kind == notify.KIND_GATE_DIRTY]
+        self.assertEqual(len(bodies), 1)
+        self.assertNotIn("DIRTY", bodies[0])
+        self.assertIn("could not", bodies[0].lower())
+        self.assertIn("not something we can merge", bodies[0])
+
+    def test_gate_merge_error_does_not_re_notify_on_the_same_shas(self) -> None:
+        """Stamped like any other outcome, so cron does not notify every tick."""
+        pa = _make_done_plan(self.project, "plan-a", batch_id="b1", branch="clu/plan-a")
+        pb = _make_done_plan(self.project, "plan-b", batch_id="b1", branch="clu/plan-b")
+
+        broken = MergeResult(
+            outcome=dry_merge.OUTCOME_MERGE_ERROR,
+            merged_branches=["clu/plan-a", "clu/plan-b"],
+            base_sha="abc123",
+        )
+        with mock.patch("end_of_line.dry_merge.attempt_merge", return_value=broken):
+            self.assertIsNotNone(run_rules(self.project.resolve(), [pa, pb]))
+            plans_v2 = [
+                ProjectPlan("plan-a", st.load(pa.state_path), pa.state_path),
+                ProjectPlan("plan-b", st.load(pb.state_path), pb.state_path),
+            ]
+            self.assertIsNone(run_rules(self.project.resolve(), plans_v2))
 
     def test_gate_idempotent_on_same_shas(self) -> None:
         pa = _make_done_plan(self.project, "plan-a", batch_id="b1", branch="clu/plan-a")

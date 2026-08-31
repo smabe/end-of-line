@@ -5503,6 +5503,41 @@ def cmd_force_complete(args, cfg: ProjectConfig, state_path: Path) -> int:
     return ExitCode.OK
 
 
+def _render_merge_failure(result: dry_merge.MergeResult, *, prefix: str) -> str:
+    """The one rendering of a dry-merge that did not come back clean.
+
+    `prefix` is everything that comes before the outcome value, so each caller
+    keeps its own leading label — a bare `outcome: `, a `validate: outcome=`,
+    or a per-plan line in a batch listing. Every detail the MergeResult
+    carries is reported wherever it is present; there were five copies of this
+    and two of them silently dropped the test exit code and the captured
+    output, which is the drift a single seam exists to stop.
+    """
+    lines = [f"{prefix}{result.outcome}"]
+    if result.outcome == dry_merge.OUTCOME_MERGE_ERROR:
+        lines.append("  the merge could not be evaluated — this is not a conflict")
+    if result.conflict_files:
+        lines.append(f"  conflict files: {', '.join(result.conflict_files)}")
+    if result.test_exit_code is not None:
+        lines.append(f"  test exit code: {result.test_exit_code}")
+    if result.stderr_tail:
+        lines.append(f"  stderr:\n{result.stderr_tail}")
+    return "\n".join(lines)
+
+
+def _print_merge_advisories(result: dry_merge.MergeResult) -> None:
+    """Print what git warned about a merge it nonetheless called clean.
+
+    `merge-tree` writes advisories to stderr that no exit status encodes, so a
+    clean outcome and a qualified clean outcome are the same value. The engine
+    carries them; without this they would be carried and shown to nobody, and
+    an operator would read an unqualified `clean` for a merge git itself
+    flagged. The failure printer covers every other outcome.
+    """
+    if result.stderr_tail:
+        print(f"  git said:\n{result.stderr_tail}")
+
+
 def cmd_validate(args) -> int:
     """Operator-on-demand dry merge of a batch's branches.
 
@@ -5574,15 +5609,13 @@ def cmd_validate(args) -> int:
         test_cmd,
     )
 
-    print(f"outcome: {result.outcome}")
-    if result.conflict_files:
-        print(f"conflict files: {', '.join(result.conflict_files)}")
-    if result.test_exit_code is not None:
-        print(f"test exit code: {result.test_exit_code}")
-    if result.stderr_tail:
-        print(f"stderr:\n{result.stderr_tail}", file=sys.stderr)
+    if result.outcome == dry_merge.OUTCOME_CLEAN:
+        print(f"outcome: {result.outcome}")
+        _print_merge_advisories(result)
+        return ExitCode.OK
 
-    return ExitCode.OK if result.outcome == "clean" else ExitCode.GENERIC
+    print(_render_merge_failure(result, prefix="outcome: "))
+    return ExitCode.GENERIC
 
 
 def cmd_integrate(args) -> int:
@@ -5695,15 +5728,10 @@ def _cmd_ship_direct_plan(args) -> int:
         [branch],
         cfg.test_command,
     )
-    if result.outcome != "clean":
-        print(f"validate: outcome={result.outcome}")
-        if result.conflict_files:
-            print(f"conflict files: {', '.join(result.conflict_files)}")
-        if result.test_exit_code is not None:
-            print(f"test exit code: {result.test_exit_code}")
-        if result.stderr_tail:
-            print(f"stderr:\n{result.stderr_tail}", file=sys.stderr)
+    if result.outcome != dry_merge.OUTCOME_CLEAN:
+        print(_render_merge_failure(result, prefix="validate: outcome="))
         return ExitCode.GENERIC
+    _print_merge_advisories(result)
 
     if args.check:
         print(
@@ -5883,13 +5911,11 @@ def _cmd_ship_direct_all_done(args) -> int:
             [branch],
             cfg.test_command,
         )
-        if result.outcome == "clean":
+        if result.outcome == dry_merge.OUTCOME_CLEAN:
             print(f"  {slug} ({branch}): clean")
+            _print_merge_advisories(result)
         else:
-            detail = f"outcome={result.outcome}"
-            if result.conflict_files:
-                detail += f", conflicts={','.join(result.conflict_files)}"
-            print(f"  {slug} ({branch}): {detail}")
+            print(_render_merge_failure(result, prefix=f"  {slug} ({branch}): outcome="))
             validate_failures.add(slug)
 
     if args.check:
@@ -6092,15 +6118,10 @@ def _cmd_ship_as_pr_plan(args) -> int:
         [branch],
         cfg.test_command,
     )
-    if result.outcome != "clean":
-        print(f"validate: outcome={result.outcome}")
-        if result.conflict_files:
-            print(f"conflict files: {', '.join(result.conflict_files)}")
-        if result.test_exit_code is not None:
-            print(f"test exit code: {result.test_exit_code}")
-        if result.stderr_tail:
-            print(f"stderr:\n{result.stderr_tail}", file=sys.stderr)
+    if result.outcome != dry_merge.OUTCOME_CLEAN:
+        print(_render_merge_failure(result, prefix="validate: outcome="))
         return ExitCode.GENERIC
+    _print_merge_advisories(result)
 
     if args.check:
         print(
@@ -6217,13 +6238,11 @@ def _cmd_ship_as_pr_all_done(args) -> int:
             [branch],
             cfg.test_command,
         )
-        if result.outcome == "clean":
+        if result.outcome == dry_merge.OUTCOME_CLEAN:
             print(f"  {slug} ({branch}): clean")
+            _print_merge_advisories(result)
         else:
-            detail = f"outcome={result.outcome}"
-            if result.conflict_files:
-                detail += f", conflicts={','.join(result.conflict_files)}"
-            print(f"  {slug} ({branch}): {detail}")
+            print(_render_merge_failure(result, prefix=f"  {slug} ({branch}): outcome="))
             validate_failures.add(slug)
 
     if args.check:

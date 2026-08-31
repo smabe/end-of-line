@@ -353,7 +353,9 @@ def _write_followup_plan_pair(
     )
 
     conflict_files_str = ", ".join(f"`{f}`" for f in result.conflict_files) or (
-        "the failing tests" if result.outcome == "suite_failed" else "the conflicting files"
+        "the failing tests"
+        if result.outcome == dry_merge.OUTCOME_SUITE_FAILED
+        else "the conflicting files"
     )
     sub_path.write_text(
         f"# {sub_slug} — fix conflicts for batch {batch_id}\n\n"
@@ -369,8 +371,11 @@ def dry_merge_gate_rule(
 ) -> RuleResult | None:
     """Fire when ≥2 sibling DONE plans share a batch_id and have live worktrees.
 
-    Calls dry_merge.attempt_merge; on clean stamps gate_result on each plan;
-    on dirty also writes a merge-resolve follow-up plan pair to disk (not queued).
+    Calls dry_merge.attempt_merge and stamps gate_result on each plan for
+    every outcome, keyed by the branch SHAs so it evaluates once per tip set.
+    A real conflict or a failing suite also writes a merge-resolve follow-up
+    plan pair to disk (not queued); a merge that could not be evaluated writes
+    none, because there is nothing for a worker to go and resolve.
     """
     cfg = load_project_config(project_root)
 
@@ -437,13 +442,25 @@ def dry_merge_gate_rule(
         field_updates: dict[Path, dict[str, Any]] = {}
         notifies: list[tuple[str, str]] = []
 
-        if result.outcome == "clean":
+        if result.outcome == dry_merge.OUTCOME_CLEAN:
             for p in live_group:
                 field_updates[p.state_path] = {"gate_result": gate_result_base}
             notifies.append(
                 (
                     notify.KIND_GATE_CLEAN,
                     notify.render_gate_clean(bid, [p.slug for p in live_group]),
+                )
+            )
+        elif result.outcome == dry_merge.OUTCOME_MERGE_ERROR:
+            # No merge happened, so no conflict exists and no follow-up plan
+            # can describe one. Stamped like any other outcome so the operator
+            # hears about it once rather than on every tick.
+            for p in live_group:
+                field_updates[p.state_path] = {"gate_result": gate_result_base}
+            notifies.append(
+                (
+                    notify.KIND_GATE_DIRTY,
+                    notify.render_gate_error(bid, result.stderr_tail),
                 )
             )
         else:
