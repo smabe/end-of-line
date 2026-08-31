@@ -612,6 +612,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Confirm destructive steps. Without this, prints a preview and exits.",
     )
+    p_ship.add_argument(
+        "--approved",
+        action="store_true",
+        help="Operator has approved skipping code review for this one merge. "
+        "Arms the review gate's single-use marker; direct mode only.",
+    )
 
     p_unregister = sub.add_parser(
         "unregister",
@@ -5660,6 +5666,21 @@ def cmd_ship(args) -> int:
         mode = cfg.dispatch.ship_mode
 
     if mode == "as_pr":
+        # An approval is permission to make ONE local commit. The PR path
+        # makes none — it pushes a branch and asks GitHub to merge, which
+        # happens server-side where no local hook runs — so `--approved`
+        # there approves nothing. Refusing beats accepting it silently: an
+        # operator who typed it believes review is being skipped for this
+        # ship, and in PR mode that belief is simply false. Checked after
+        # mode resolution rather than against the flag, because the mode is
+        # equally often `dispatch.ship_mode` from the project config.
+        if args.approved:
+            return _die(
+                ExitCode.INVALID_VALUE,
+                "--approved applies to a direct ship only: --as-pr creates "
+                "no local commit, so there is nothing to approve. Pass "
+                "--direct, or drop --approved.",
+            )
         if args.all_done:
             return _cmd_ship_as_pr_all_done(args)
         return _cmd_ship_as_pr_plan(args)
@@ -5754,6 +5775,11 @@ def _cmd_ship_direct_plan(args) -> int:
         else:
             print("  push:     origin main (branch stays local; archive deletes it)")
         print("  trigger:  tick (auto_archive_rule fires next)")
+        if args.approved:
+            print(
+                "  review:   SKIPPED — arms this repo's code-review gate "
+                "for this one merge"
+            )
         print("")
         print("re-run with --yes to apply.")
         return ExitCode.OK
@@ -5764,6 +5790,7 @@ def _cmd_ship_direct_plan(args) -> int:
         branch,
         args.plan,
         keep_remote_branches=cfg.keep_remote_branches,
+        approved=args.approved,
     )
     if rc != ExitCode.OK:
         return _die(rc, msg)
@@ -5868,11 +5895,84 @@ def _abort_merge(project_root: Path) -> None:
         )
 
 
+# The review gate's own approval file, by the name the gate looks for. It
+# lives in the git dir and holds the sha of the HEAD it approves.
+_REVIEW_SKIP_MARKER = "code-review-skip-once"
+
+
+def _arm_review_skip(project_root: Path) -> Path | None:
+    """Record the operator's approval to skip code review for one commit.
+
+    A project's review gate is a commit hook, and its documented escape
+    hatch is a file: `<gitdir>/code-review-skip-once` holding the sha HEAD
+    is at right now. The gate opens only while that file's contents equal
+    current HEAD, so the approval is spent by the commit it lets through
+    and dies the moment anything else moves HEAD. Writing it is the action
+    an operator would take by hand; clu takes it for them when they ask,
+    and adds no hook-skipping switch to any git invocation.
+
+    Returns the marker's path, or None when nothing was armed — a caller
+    that gets None simply meets the gate the way it would have anyway.
+
+    Two details are load-bearing and both come from the gate itself. The
+    directory is `rev-parse --absolute-git-dir` and NOT `<root>/.git`: in
+    a linked worktree the latter is a file, and the gate's records are
+    per-worktree. And an unborn HEAD is written as the literal `none`,
+    because bare `git rev-parse HEAD` in a repo with no commits prints the
+    word HEAD and exits 128, which would leave the marker holding `HEAD`
+    while the gate compares against `none`.
+    """
+    gitdir = _git_stdout(project_root, "rev-parse", "--absolute-git-dir")
+    if gitdir is None:
+        print(
+            f"warning: could not resolve the git dir of {project_root}; "
+            "no code-review approval was armed",
+            file=sys.stderr,
+        )
+        return None
+    head = _git_stdout(project_root, "rev-parse", "--verify", "--quiet", "HEAD")
+    marker = Path(gitdir) / _REVIEW_SKIP_MARKER
+    try:
+        marker.write_text(f"{head or 'none'}\n")
+    except OSError as exc:
+        print(
+            f"warning: could not write the code-review approval at {marker}: {exc}",
+            file=sys.stderr,
+        )
+        return None
+    return marker
+
+
+def _disarm_review_skip(marker: Path | None) -> None:
+    """Remove an approval that was armed but never spent.
+
+    The gate recognises the marker without consuming it, and only a hook
+    running AFTER a commit can retire it — so an approval nothing used
+    does not expire on its own. Left on disk it is still live at the same
+    sha, which makes it an approval of whatever commits there next rather
+    than of the merge it was written for. Removal is best-effort and its
+    failure is reported rather than raised: by the time this runs, the
+    merge it guarded has already been decided.
+    """
+    if marker is None:
+        return
+    try:
+        marker.unlink(missing_ok=True)
+    except OSError as exc:
+        print(
+            f"warning: could not remove the code-review approval at {marker}: "
+            f"{exc}; delete it before the next commit in that repo",
+            file=sys.stderr,
+        )
+
+
 def _render_gate_refusal(
     project_root: Path,
     branch: str,
     plan_slug: str,
     stderr: str,
+    *,
+    approved: bool = False,
 ) -> str:
     """What the operator reads when a commit hook refused their ship.
 
@@ -5903,10 +6003,38 @@ def _render_gate_refusal(
             f'> "$gitdir/code-review-skip-once"',
             f"  then re-run `clu ship --plan {plan_slug} --direct --yes`.",
             "that approval is spent by the commit it lets through and expires "
-            "the moment anything else moves HEAD. `clu ship --approved` will "
-            "arm the marker for you — that flag is the next step in this work "
-            "and does not exist yet.",
+            "the moment anything else moves HEAD. To have clu arm that same "
+            "marker for you instead, at the same sha and for this one merge, "
+            f"re-run `clu ship --plan {plan_slug} --direct --yes --approved`.",
         ]
+    )
+    return "\n".join(lines)
+
+
+def _render_gate_refusal_after_approval(plan_slug: str, stderr: str) -> str:
+    """A refusal that survived an approval clu already armed.
+
+    Sending the operator back to `--approved` here would be a loop: they
+    just used it. The gate refuses for more than one reason and the
+    single-use marker only opens some of them, so what they need to know
+    is that the approval WAS written, at the right sha, and this refusal
+    is a different one — which makes the hook's own words the useful part
+    rather than a remedy clu can offer.
+    """
+    lines = [
+        f"git merge {plan_slug!r} → main was refused by this repo's "
+        f"pre-merge-commit hook even though --approved armed the gate's "
+        f"single-use marker at main's tip. The approval was written and the "
+        f"hook declined anyway, so this is NOT the kind of refusal that "
+        f"marker opens — re-running with --approved will do the same thing "
+        f"again. The half-finished merge has been aborted.",
+    ]
+    if stderr:
+        lines.append("the hook said:")
+        lines.extend(f"  {ln}" for ln in stderr.splitlines())
+    lines.append(
+        "read what it asked for above and satisfy it directly — a recorded "
+        "review in this worktree, or whatever else it names."
     )
     return "\n".join(lines)
 
@@ -5917,6 +6045,7 @@ def _ship_apply_one_direct(
     plan_slug: str,
     *,
     keep_remote_branches: bool,
+    approved: bool,
 ) -> tuple[ExitCode, str]:
     """Apply the destructive ship steps for one plan in direct mode.
 
@@ -5929,6 +6058,14 @@ def _ship_apply_one_direct(
     that keeps going after one only fails every later plan for a reason
     that has nothing to do with it. Branch-push warnings are emitted
     directly to stderr inside the helper — they don't block success.
+
+    `approved`: the operator has approved skipping code review for this
+    one merge. Arms the review gate's own single-use marker at main's tip
+    — after the checkout, since that is what moves HEAD, and a marker
+    naming any other sha is ignored — and removes it again on every path
+    that returns without a landed merge. An armed approval nothing spent
+    is worse than none at all: nothing expires it, so it would sit there
+    approving whatever commits next at that sha.
 
     `keep_remote_branches`: when True, also push the feature branch
     to origin (legacy behavior, retained for operators who want a
@@ -5948,71 +6085,88 @@ def _ship_apply_one_direct(
     if r.returncode != 0:
         return ExitCode.GENERIC, f"git checkout main failed: {r.stderr.strip()}"
 
-    r = subprocess.run(
-        ["git", "-C", str(project_root), "merge", "--ff-only", branch],
-        capture_output=True,
-        text=True,
-    )
-    if r.returncode != 0:
-        # FF not possible; fall back to merge-commit. Diverges from gh /
-        # git-town / jj which all commit to one strategy — see
-        # docs/architecture.md for the rationale.
+    # Arm the approval AFTER the checkout: it names a sha, the checkout is
+    # what moves HEAD, and a marker naming the sha HEAD had before is
+    # ignored in silence.
+    marker = _arm_review_skip(project_root) if approved else None
+    try:
         r = subprocess.run(
-            ["git", "-C", str(project_root), "merge", "--no-ff", "--no-edit", branch],
+            ["git", "-C", str(project_root), "merge", "--ff-only", branch],
             capture_output=True,
             text=True,
         )
         if r.returncode != 0:
-            # Classify BEFORE aborting: the unmerged-index test the
-            # classifier reads is exactly what `merge --abort` clears.
-            refused = _merge_was_hook_refused(project_root)
-            _abort_merge(project_root)
-            if refused:
-                return ExitCode.REVIEW_GATE_REFUSED, _render_gate_refusal(
-                    project_root, branch, plan_slug, r.stderr.strip()
+            # FF not possible; fall back to merge-commit. Diverges from gh /
+            # git-town / jj which all commit to one strategy — see
+            # docs/architecture.md for the rationale.
+            r = subprocess.run(
+                ["git", "-C", str(project_root), "merge", "--no-ff", "--no-edit", branch],
+                capture_output=True,
+                text=True,
+            )
+            if r.returncode != 0:
+                # Classify BEFORE aborting: the unmerged-index test the
+                # classifier reads is exactly what `merge --abort` clears.
+                refused = _merge_was_hook_refused(project_root)
+                _abort_merge(project_root)
+                if refused:
+                    detail = r.stderr.strip()
+                    return ExitCode.REVIEW_GATE_REFUSED, (
+                        _render_gate_refusal_after_approval(plan_slug, detail)
+                        if approved
+                        else _render_gate_refusal(
+                            project_root, branch, plan_slug, detail
+                        )
+                    )
+                return ExitCode.GENERIC, (
+                    f"git merge {branch!r} → main failed: {r.stderr.strip()}"
                 )
-            return ExitCode.GENERIC, (
-                f"git merge {branch!r} → main failed: {r.stderr.strip()}"
-            )
 
-    r = subprocess.run(
-        ["git", "-C", str(project_root), "push", "origin", "main"],
-        capture_output=True,
-        text=True,
-    )
-    if r.returncode != 0:
-        return ExitCode.GENERIC, (
-            f"git push origin main failed: {r.stderr.strip()}; "
-            f"local main is ahead of origin — re-run "
-            f"`clu ship --plan {plan_slug} --direct --yes` to retry."
-        )
-
-    # Branch push is best-effort and only happens when the operator
-    # has opted in via `keep_remote_branches: true`. Default config
-    # skips the push — archive flow drops the local branch later, and
-    # the remote never sees a `clu/<plan>` ref.
-    if keep_remote_branches:
         r = subprocess.run(
-            ["git", "-C", str(project_root), "push", "origin", branch],
+            ["git", "-C", str(project_root), "push", "origin", "main"],
             capture_output=True,
             text=True,
         )
         if r.returncode != 0:
-            print(
-                f"warning: git push origin {branch!r} failed (non-fatal): {r.stderr.strip()}",
-                file=sys.stderr,
+            return ExitCode.GENERIC, (
+                f"git push origin main failed: {r.stderr.strip()}; "
+                f"local main is ahead of origin — re-run "
+                f"`clu ship --plan {plan_slug} --direct --yes` to retry."
             )
 
-    # Sanity-check: origin/main now sees the branch as an ancestor. If
-    # not, the push side-effect didn't update the local ref and the
-    # post-action tick would be premature.
-    if not st.is_branch_merged_into(project_root, branch, "origin/main"):
-        return ExitCode.GENERIC, (
-            f"push succeeded but origin/main didn't advance past "
-            f"{branch!r}; investigate before triggering auto-archive."
-        )
+        # Branch push is best-effort and only happens when the operator
+        # has opted in via `keep_remote_branches: true`. Default config
+        # skips the push — archive flow drops the local branch later, and
+        # the remote never sees a `clu/<plan>` ref.
+        if keep_remote_branches:
+            r = subprocess.run(
+                ["git", "-C", str(project_root), "push", "origin", branch],
+                capture_output=True,
+                text=True,
+            )
+            if r.returncode != 0:
+                print(
+                    f"warning: git push origin {branch!r} failed (non-fatal): {r.stderr.strip()}",
+                    file=sys.stderr,
+                )
 
-    return ExitCode.OK, f"shipped {plan_slug!r}: {branch!r} → main"
+        # Sanity-check: origin/main now sees the branch as an ancestor. If
+        # not, the push side-effect didn't update the local ref and the
+        # post-action tick would be premature.
+        if not st.is_branch_merged_into(project_root, branch, "origin/main"):
+            return ExitCode.GENERIC, (
+                f"push succeeded but origin/main didn't advance past "
+                f"{branch!r}; investigate before triggering auto-archive."
+            )
+
+        return ExitCode.OK, f"shipped {plan_slug!r}: {branch!r} → main"
+    finally:
+        # Every exit from here is either a merge that landed — where the
+        # gate's own post-commit hook has already retired the marker, and
+        # this is a no-op — or one that did not, where nothing else ever
+        # removes it. Unconditional cleanup is what makes "armed but never
+        # spent" unreachable.
+        _disarm_review_skip(marker)
 
 
 def _cmd_ship_direct_all_done(args) -> int:
@@ -6086,6 +6240,12 @@ def _cmd_ship_direct_all_done(args) -> int:
         for slug, branch in eligible:
             marker = " (VALIDATE FAILED — will skip)" if slug in validate_failures else ""
             print(f"  {slug} → main via {branch}{marker}")
+        if args.approved:
+            print("")
+            print(
+                "review: SKIPPED — arms this repo's code-review gate once "
+                "per merge, for every plan above."
+            )
         print("")
         print("re-run with --yes to apply.")
         return ExitCode.OK
@@ -6103,6 +6263,7 @@ def _cmd_ship_direct_all_done(args) -> int:
             branch,
             slug,
             keep_remote_branches=cfg.keep_remote_branches,
+            approved=args.approved,
         )
         if rc == ExitCode.OK:
             successes.append(slug)

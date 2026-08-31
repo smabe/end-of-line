@@ -26,7 +26,7 @@
 - If it fails: STOP. Shipping p5 while a failed archive can still strand a plan and wedge the canonical checkout is the ordering this gate exists to prevent.
 - Shard: `plans/honest-dry-merge-p4.md`
 
-**Phase p5 — operator pre-approval on `clu ship`**
+**Phase p5 — operator pre-approval on `clu ship`** — **SHIPPED**
 - Enters when: p4 committed. Depends on p3's abort path and p4's archive rollback both existing, because an unused approval never expires and a `--approved` ship is immediately followed by an auto-archive tick.
 - Done signal: `clu ship --direct --yes --approved` arms the review gate's own single-use marker after checkout and completes the merge; a failed merge removes the marker again.
 - If it fails: no gate — fix-forward; p1-p4 stand on their own and already remove the false alarm.
@@ -136,15 +136,23 @@ Downstream sweep at p4 — p5 clean · p6 1 item extended · code: **p4 obsolete
 - **p6** gained p4's exact shipped names, including the one that is easy to get wrong: the plan-state field is `archive_failure`, while the event type is `archive_failed`. They differ deliberately — the event already owns that literal, and a head field sharing it would read as the same thing in a state dump.
 - **p5 is clean** and needs nothing from p4, which is the ordering working as designed: p4 exists so that p5's pre-approval cannot make an archive wedge reachable.
 
-NEXT is **p5**. Read `plans/honest-dry-merge-p5.md` FIRST.
+**p5 SHIPPED** 2026-08-31 — see below for the commit id. `Ran 2557 tests` / `OK`. `clu ship --direct --yes --approved` arms the review gate's own single-use marker at main's tip after the checkout, lands a merge the gate would otherwise refuse, and removes the marker again whichever way the merge went.
 
-Binding decisions for p5, pulled inline so a compaction that drops the shard still leaves them visible:
-- `clu` performs the operator's documented approval action; it does NOT bypass the gate. The escape hatch is the gate's own file — `<gitdir>/code-review-skip-once` holding the current HEAD sha. No hook-skipping switch is added to any `git` invocation.
-- Arm the marker AFTER the `checkout main`, because that moves HEAD and a marker written before it names the wrong sha and is silently ignored. Disarm on every path that returns without a landed merge, including p3's refusal path.
-- `--approved` is typed on every ship and is never inferred from configuration or a previous run. The operator was shown a standing project-level pre-approval as the alternative and did not take it.
-- Reuse p3's `_hooks_dir(project_root) -> Path | None` for the git dir rather than re-deriving it, and never assume it equals `project_root / ".git"` — false in a linked worktree.
-- Preserve p3's ordering: classify BEFORE aborting, since `merge --abort` clears the unmerged-index signal the classifier reads.
-- "Unset locally" does not mean ungated — a machine-wide gate lives in the global config. Measured at p3.
+**Spec check at p5** — tasks 1/1 evidenced (no task tier) · interfaces conform (`_arm_review_skip`, `_disarm_review_skip`, the `approved` keyword and the CLI flag all shipped as approved) · none uncovered · +1 file re-evidenced after the review fix (`tests/test_ship_apply_direct.py`), scope revalidated
+
+Downstream sweep at p5 — p6 1 item extended · code: **nothing obsoleted, one earlier-phase message CORRECTED as designed.** p3's refusal text carried a forward reference saying `--approved` "does not exist yet"; p5 replaced it with the runnable command, and p3's assertion on that sentence was updated with it. p3's `shlex.quote`'d shell recipe above it is untouched, and p3's classify-before-abort ordering is preserved inside the new `try/finally` · no upstream document declared, so no re-read is owed
+
+- **p6** gained p5's exact shipped surface, plus the two behaviours its operations recipe has to state because neither is obvious: the disarm is unconditional (a `--ff-only` merge moves HEAD without creating a commit, so no post-commit retire hook ever fires and clu's own cleanup is the only thing that removes the marker), and a batch `--approved` arms one approval per plan at each plan's own sha.
+
+NEXT is **p6**. Read `plans/honest-dry-merge-p6.md` FIRST.
+
+Binding decisions for p6, pulled inline so a compaction that drops the shard still leaves them visible:
+- The outcome vocabulary is a published contract and the extension is additive-optional. Precedent exists for adding a value without a `schema_version` bump — do NOT bump it.
+- **The git floor is 2.38 and 2.38 only, and this question is CLOSED** — see p2's record. `git-merge-tree(1)` as published for 2.38.0 documents both flags the engine uses, `-z` and `--name-only`. Do not raise the threshold and do not re-derive it from RelNotes, which are silent about the options.
+- `clu doctor` is a `_print_*_health` chain; the version check follows that shape rather than inventing a second reporting idiom.
+- This phase is documentation and a health check, not behaviour. If a doc line cannot be made true without changing code, that is a finding for the previous phase, not a fix to make here.
+- The bundled `clu-plan` SKILL.md is READ AND ACTED ON by every dispatched worker, so a stale line there is an instruction a worker follows into a wrong diagnosis — treat it with the care of code, not prose.
+- Every `cli.py` and doc line number in the shard was measured at `01d0f63`; FIVE phases have committed since. Re-anchor by grepping, never by trusting a number.
 
 ## Goal
 

@@ -12,6 +12,11 @@ what it is and reported with the operator's own remedy, the half-finished
 merge is aborted so the next ship is not blocked by a mess it did not make,
 and a batch stops instead of reporting every later plan as failed for a
 reason that has nothing to do with it.
+
+They also cover the way out: `--approved` arms the gate's own single-use
+marker at main's tip, so an operator who has approved skipping review can
+ship unattended — and the marker is gone again whichever way the merge
+went.
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -33,6 +39,36 @@ from tests.test_cli_ship import ShipBase
 # prefix. The classifier must not read it — it exists so the tests can prove
 # the operator still sees what the hook said.
 REFUSING_HOOK = """#!/bin/sh
+echo "BLOCKED: no code review has been recorded since the last commit." >&2
+exit 1
+"""
+
+# The same refusal, plus a copy of whatever approval marker was on disk when
+# it ran. A test cannot see a file that only exists mid-merge, so the hook
+# takes the snapshot for it.
+RECORDING_REFUSAL_HOOK = """#!/bin/sh
+gitdir=$(git rev-parse --absolute-git-dir)
+skip="$gitdir/code-review-skip-once"
+[ -f "$skip" ] && cp "$skip" "$gitdir/observed-skip-marker"
+echo "BLOCKED: no code review has been recorded since the last commit." >&2
+exit 1
+"""
+
+# The real gate's honouring rule, reduced to the one line that matters
+# (`git-pre-commit-review-gate.sh:443`): an approval is alive only while the
+# marker's contents equal current HEAD. Everything else about the gate --
+# which files it considers code, what its message says -- is irrelevant to
+# whether clu armed the marker correctly.
+GATE_HOOK = """#!/bin/sh
+gitdir=$(git rev-parse --absolute-git-dir)
+skip="$gitdir/code-review-skip-once"
+head=$(git rev-parse --verify --quiet HEAD || echo none)
+if [ -f "$skip" ]; then
+    cp "$skip" "$gitdir/observed-skip-marker"
+    if [ "$(cat "$skip")" = "$head" ]; then
+        exit 0
+    fi
+fi
 echo "BLOCKED: no code review has been recorded since the last commit." >&2
 exit 1
 """
@@ -64,6 +100,14 @@ class _DirectApplyBase(ShipBase):
         porcelain = _git(self.project, "status", "--porcelain").stdout
         return [ln for ln in porcelain.splitlines() if not ln.startswith("??")]
 
+    def _marker(self) -> Path:
+        """The gate's approval file for this checkout."""
+        return self.project / ".git" / "code-review-skip-once"
+
+    def _observed_marker(self) -> Path:
+        """The copy a recording hook took while the merge commit ran."""
+        return self.project / ".git" / "observed-skip-marker"
+
 
 class GateRefusalTests(_DirectApplyBase):
     """A refused merge is named, cleaned up, and exits its own code."""
@@ -91,8 +135,8 @@ class GateRefusalTests(_DirectApplyBase):
         # The operator's own approval route, quoted from the gate.
         self.assertIn("code-review-skip-once", err)
         self.assertIn("rev-parse --absolute-git-dir", err)
-        # And the forthcoming shortcut, worded as a next step.
-        self.assertIn("clu ship --approved", err)
+        # And the shortcut for the same approval, as a runnable command.
+        self.assertIn("clu ship --plan alpha --direct --yes --approved", err)
         # What the hook actually said still reaches the operator.
         self.assertIn("BLOCKED:", err)
 
@@ -160,7 +204,7 @@ class UngatedFailureTests(_DirectApplyBase):
             rc, _, err = self._ship("--plan", "alpha", "--direct", "--yes")
         self.assertEqual(rc, ExitCode.GENERIC)
         self.assertNotIn("code-review-skip-once", err)
-        self.assertNotIn("clu ship --approved", err)
+        self.assertNotIn("--approved", err)
         self.assertIn("merge", err.lower())
 
 
@@ -320,6 +364,245 @@ class HooksDirTests(unittest.TestCase):
         hooks = cli._hooks_dir(self.repo)
         self.assertIsNotNone(hooks)
         self.assertEqual(Path(str(hooks)).resolve(), (self.repo / "myhooks").resolve())
+
+
+class PreApprovalTests(_DirectApplyBase):
+    """`--approved` arms the gate's own marker, and always cleans it up."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        install_hook(self.project, "pre-merge-commit", GATE_HOOK)
+
+    def _sideline(self) -> str:
+        """Move the canonical checkout off main; return the sha it now sits on.
+
+        `_ship_apply_one_direct` checks main out itself, so this is what makes
+        the pre-checkout HEAD and main's tip two different shas — which is the
+        whole reason the marker is armed after the checkout rather than before.
+        """
+        sha = _git(self.project, "rev-parse", "HEAD~1").stdout.strip()
+        _git(self.project, "checkout", "-q", "-b", "sideline", sha)
+        return sha
+
+    def _merged_into_origin(self, branch: str) -> bool:
+        r = _git(
+            self.project,
+            "merge-base",
+            "--is-ancestor",
+            branch,
+            "origin/main",
+            check=False,
+        )
+        return r.returncode == 0
+
+    def test_an_approved_ship_lands_a_merge_the_gate_would_refuse(self) -> None:
+        """The end-to-end proof: a gated repo ships unattended."""
+        self._setup_done_plan("alpha")
+        self._diverge_main()
+        branch = self._branch("alpha")
+        with mock.patch("end_of_line.cli._spawn_post_action_tick"):
+            rc, out, err = self._ship("--plan", "alpha", "--direct", "--yes", "--approved")
+        self.assertEqual(rc, ExitCode.OK, err)
+        self.assertIn("shipped", out)
+        self.assertTrue(
+            self._merged_into_origin(branch),
+            "the merge did not reach origin/main",
+        )
+
+    def test_the_marker_is_armed_at_mains_tip_after_the_checkout(self) -> None:
+        self._setup_done_plan("alpha")
+        self._diverge_main()
+        off_main = self._sideline()
+        main_tip = _git(self.project, "rev-parse", "main").stdout.strip()
+        self.assertNotEqual(off_main, main_tip)
+        with mock.patch("end_of_line.cli._spawn_post_action_tick"):
+            rc, _, err = self._ship("--plan", "alpha", "--direct", "--yes", "--approved")
+        self.assertEqual(rc, ExitCode.OK, err)
+        observed = self._observed_marker()
+        # Presence first, and on its own: an equality assertion against an
+        # unwritten file compares empty to empty and passes for free.
+        self.assertTrue(observed.exists(), "no marker existed while the merge ran")
+        armed = observed.read_text().strip()
+        self.assertEqual(armed, main_tip)
+        self.assertNotEqual(armed, off_main)
+
+    def test_a_successful_approved_ship_leaves_no_marker_behind(self) -> None:
+        """This fixture has no post-commit hook, so this is clu's own cleanup.
+
+        On the operator's machine the gate's retire hook would also delete it;
+        here nothing does but `_disarm_review_skip`.
+        """
+        self._setup_done_plan("alpha")
+        self._diverge_main()
+        with mock.patch("end_of_line.cli._spawn_post_action_tick"):
+            rc, _, err = self._ship("--plan", "alpha", "--direct", "--yes", "--approved")
+        self.assertEqual(rc, ExitCode.OK, err)
+        self.assertFalse(self._marker().exists(), "an unspent approval survived")
+
+    def test_a_refused_merge_leaves_no_marker_behind(self) -> None:
+        """A gate that refuses anyway must not leave a live approval on disk.
+
+        The pre-hook recognises the marker without consuming it and the
+        post-hook only retires it once a commit moves HEAD, so an armed
+        approval that was never spent would sit there authorising whatever
+        commits next at that same sha.
+        """
+        install_hook(self.project, "pre-merge-commit", RECORDING_REFUSAL_HOOK)
+        self._setup_done_plan("alpha")
+        self._diverge_main()
+        with mock.patch("end_of_line.cli._spawn_post_action_tick"):
+            rc, _, err = self._ship("--plan", "alpha", "--direct", "--yes", "--approved")
+        self.assertEqual(rc, ExitCode.REVIEW_GATE_REFUSED, err)
+        self.assertTrue(
+            self._observed_marker().exists(),
+            "the marker was never armed, so its removal proves nothing",
+        )
+        self.assertFalse(self._marker().exists(), "an unspent approval survived")
+        self.assertFalse(self._merge_in_progress())
+
+    def test_a_refusal_that_survives_an_approval_does_not_send_you_back(self) -> None:
+        """The gate refuses for more than one reason; the marker opens some.
+
+        Told to re-run with `--approved` after already using it, the operator
+        runs the identical command and gets the identical output. What they
+        need instead is the one fact the loop hides: the approval WAS armed,
+        at the right sha, and this refusal is a different one.
+        """
+        install_hook(self.project, "pre-merge-commit", RECORDING_REFUSAL_HOOK)
+        self._setup_done_plan("alpha")
+        self._diverge_main()
+        with mock.patch("end_of_line.cli._spawn_post_action_tick"):
+            rc, _, err = self._ship("--plan", "alpha", "--direct", "--yes", "--approved")
+        self.assertEqual(rc, ExitCode.REVIEW_GATE_REFUSED, err)
+        # It really did arm, so the message is about a live approval.
+        self.assertTrue(self._observed_marker().exists())
+        self.assertNotIn("--approved`", err)
+        self.assertIn("armed", err.lower())
+        # The hook's own words are still what the operator acts on.
+        self.assertIn("BLOCKED:", err)
+
+    def test_a_non_gate_merge_failure_leaves_no_marker_behind(self) -> None:
+        disable_hooks(self.project)
+        self._setup_done_plan("alpha")
+        self._diverge_main()
+        # An untracked file the merge would overwrite: the merge fails for a
+        # reason that has nothing to do with any gate.
+        (self.project / "alpha-work.txt").write_text("untracked squatter\n")
+        with mock.patch("end_of_line.cli._spawn_post_action_tick"):
+            rc, _, err = self._ship("--plan", "alpha", "--direct", "--yes", "--approved")
+        self.assertEqual(rc, ExitCode.GENERIC)
+        self.assertNotIn("code-review", err.lower())
+        self.assertFalse(self._marker().exists(), "an unspent approval survived")
+
+    def test_approved_without_yes_previews_and_arms_nothing(self) -> None:
+        self._setup_done_plan("alpha")
+        self._diverge_main()
+        rc, out, err = self._ship("--plan", "alpha", "--direct", "--approved")
+        self.assertEqual(rc, ExitCode.OK, err)
+        self.assertIn("re-run with --yes", out)
+        # The confirmation has to describe the run that --yes would start.
+        low = out.lower()
+        self.assertIn("review", low)
+        self.assertIn("skip", low)
+        self.assertFalse(self._marker().exists())
+
+    def test_approved_with_as_pr_is_rejected_before_anything_runs(self) -> None:
+        self._setup_done_plan("alpha")
+        rc, _, err = self._ship("--plan", "alpha", "--as-pr", "--yes", "--approved")
+        self.assertEqual(rc, ExitCode.INVALID_VALUE)
+        self.assertIn("--approved", err)
+        self.assertIn("--as-pr", err)
+        self.assertFalse(self._marker().exists())
+        self.assertEqual(self._staged_lines(), [])
+
+    def test_approved_with_config_resolved_pr_mode_is_rejected_too(self) -> None:
+        """Mode from config is the same combination, reached a longer way."""
+        self._setup_done_plan("alpha")
+        (self.project / ".orchestrator.json").write_text('{"dispatch":{"ship_mode":"as_pr"}}')
+        rc, _, err = self._ship("--plan", "alpha", "--yes", "--approved")
+        self.assertEqual(rc, ExitCode.INVALID_VALUE)
+        self.assertIn("--approved", err)
+        self.assertFalse(self._marker().exists())
+
+    def test_without_approved_the_gate_still_refuses(self) -> None:
+        """The flag is never implied: the same repo, one word shorter."""
+        self._setup_done_plan("alpha")
+        self._diverge_main()
+        with mock.patch("end_of_line.cli._spawn_post_action_tick"):
+            rc, _, err = self._ship("--plan", "alpha", "--direct", "--yes")
+        self.assertEqual(rc, ExitCode.REVIEW_GATE_REFUSED, err)
+        self.assertFalse(self._marker().exists())
+        self.assertFalse(self._observed_marker().exists())
+
+    def test_a_batch_ship_arms_the_marker_for_every_plan(self) -> None:
+        self._setup_done_plan("alpha")
+        self._setup_done_plan("beta")
+        self._diverge_main()
+        with mock.patch("end_of_line.cli._spawn_post_action_tick"):
+            rc, out, err = self._ship("--all-done", "--direct", "--yes", "--approved")
+        self.assertEqual(rc, ExitCode.OK, err)
+        self.assertIn("shipped 2/2", out)
+        self.assertFalse(self._marker().exists())
+
+
+class ArmReviewSkipTests(unittest.TestCase):
+    """The marker file itself: where it lands and what it holds."""
+
+    def setUp(self) -> None:
+        self.repo = make_tmp_repo()
+        self.addCleanup(shutil.rmtree, str(self.repo), True)
+
+    def test_the_marker_lands_in_the_git_dir_holding_head(self) -> None:
+        marker = cli._arm_review_skip(self.repo)
+        self.assertIsNotNone(marker)
+        marker = Path(str(marker))
+        # .resolve() on both sides: macOS puts temp dirs under a /var
+        # symlink, and git answers with the real path.
+        self.assertEqual(
+            marker.resolve(),
+            (self.repo / ".git" / "code-review-skip-once").resolve(),
+        )
+        head = _git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        self.assertEqual(marker.read_text().strip(), head)
+
+    def test_an_unborn_head_gets_the_gates_none_sentinel(self) -> None:
+        """`git rev-parse HEAD` prints the literal word HEAD in an empty repo.
+
+        The gate compares against `none`, so the sentinel has to be the one
+        its own recipe produces.
+        """
+        empty = Path(tempfile.mkdtemp(prefix="clu-test-empty-"))
+        self.addCleanup(shutil.rmtree, str(empty), True)
+        _git(empty, "init", "-q", "-b", "main")
+        marker = cli._arm_review_skip(empty)
+        self.assertIsNotNone(marker)
+        self.assertEqual(Path(str(marker)).read_text().strip(), "none")
+
+    def test_a_linked_worktree_marks_its_own_git_dir(self) -> None:
+        """The gate's records are per-worktree, and `<root>/.git` is a FILE."""
+        wt = Path(tempfile.mkdtemp(prefix="clu-test-wt-")) / "linked"
+        self.addCleanup(shutil.rmtree, str(wt.parent), True)
+        _git(self.repo, "worktree", "add", "-q", str(wt), "-b", "side")
+        marker = cli._arm_review_skip(wt)
+        self.assertIsNotNone(marker)
+        marker = Path(str(marker))
+        self.assertTrue(marker.exists())
+        self.assertNotEqual(marker.resolve(), (wt / ".git" / "code-review-skip-once").resolve())
+        # git names the per-worktree git dir after the worktree's directory.
+        self.assertEqual(marker.parent.name, "linked")
+        self.assertEqual(marker.parent.parent.name, "worktrees")
+
+    def test_disarm_removes_the_marker(self) -> None:
+        marker = cli._arm_review_skip(self.repo)
+        self.assertIsNotNone(marker)
+        cli._disarm_review_skip(marker)
+        self.assertFalse(Path(str(marker)).exists())
+
+    def test_disarm_tolerates_nothing_to_disarm(self) -> None:
+        cli._disarm_review_skip(None)
+        marker = cli._arm_review_skip(self.repo)
+        cli._disarm_review_skip(marker)
+        cli._disarm_review_skip(marker)  # already gone; still not an error
 
 
 if __name__ == "__main__":
