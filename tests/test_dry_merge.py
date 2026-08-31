@@ -20,6 +20,23 @@ from tests import git as _git
 # ---------------------------------------------------------------------------
 
 
+def _disable_hooks(repo: Path) -> None:
+    """Point this fixture repo at an empty hooks directory.
+
+    A developer machine may install a machine-wide hooks path (a commit-review
+    gate, for one), and those hooks refuse the commits and merges a fixture
+    makes.  The override is repo-local rather than per-invocation because
+    `attempt_merge` runs its own `git merge` inside a worktree added from this
+    repo: flags on the fixture's own git calls never reach it, while repo-local
+    config is inherited by every command run against the repo and by its
+    worktrees.  The directory is real and empty — an override pointing at a
+    missing path happens to work today, but nothing promises it will.
+    """
+    empty = repo / ".git" / "empty-hooks"
+    empty.mkdir(exist_ok=True)
+    _git(repo, "config", "core.hooksPath", str(empty))
+
+
 def _make_tmp_repo() -> Path:
     """Create a minimal git repo in a temp dir.
 
@@ -28,6 +45,7 @@ def _make_tmp_repo() -> Path:
     """
     d = Path(tempfile.mkdtemp(prefix="clu-test-repo-"))
     _git(d, "init", "-q", "-b", "main")
+    _disable_hooks(d)
     _git(d, "config", "user.email", "t@test.invalid")
     _git(d, "config", "user.name", "Test User")
     # initial commit so branches have a common base
@@ -113,6 +131,35 @@ class AttemptMergeTextualConflictTest(_DryMergeTestCase):
         self.assertEqual(result.outcome, "textual_conflict")
         self.assertIn("shared.txt", result.conflict_files)
         self.assertTrue(_no_scratch_worktrees(repo))
+
+
+class AttemptMergeNonexistentRefTest(_DryMergeTestCase):
+    """A branch that does not exist is not a textual conflict.
+
+    Today `attempt_merge` reads any nonzero `git merge` exit as a conflict, so
+    a bad ref comes back as `textual_conflict` with an empty conflict_files
+    list — a merge that never happened, reported as one the operator has to go
+    resolve.  The expectation flips to a pass when the engine learns to tell
+    the two apart, and the decorator comes off with it.
+    """
+
+    @unittest.expectedFailure
+    def test_nonexistent_ref_is_not_reported_as_conflict(self) -> None:
+        repo = self.repo
+
+        _branch(repo, "branch-a")
+        _commit_file(repo, "file_a.txt", "content A\n", "add file_a")
+        _checkout(repo, "main")
+
+        _branch(repo, "branch-b")
+        _commit_file(repo, "file_b.txt", "content B\n", "add file_b")
+        _checkout(repo, "main")
+
+        base_sha = _git(repo, "rev-parse", "main").stdout.strip()
+
+        result = attempt_merge(repo, base_sha, ["no-such-branch"])
+
+        self.assertNotEqual(result.outcome, "textual_conflict")
 
 
 class AttemptMergeCmdAnswerRegressionTest(_DryMergeTestCase):

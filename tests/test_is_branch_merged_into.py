@@ -14,9 +14,25 @@ from end_of_line.state import is_branch_merged_into
 from tests import git as _git
 
 
+def _disable_hooks(repo: Path) -> None:
+    """Point this fixture repo at an empty hooks directory.
+
+    A developer machine may install a machine-wide hooks path (a commit-review
+    gate, for one), and those hooks refuse the commits and merges a fixture
+    makes.  Repo-local config wins over the machine-wide setting and is
+    inherited by every git command run against this repo.  The directory is
+    real and empty — an override pointing at a missing path happens to work
+    today, but nothing promises it will.
+    """
+    empty = repo / ".git" / "empty-hooks"
+    empty.mkdir(exist_ok=True)
+    _git(repo, "config", "core.hooksPath", str(empty))
+
+
 def _make_repo() -> Path:
     d = Path(tempfile.mkdtemp(prefix="clu-test-merged-"))
     _git(d, "init", "-q", "-b", "main")
+    _disable_hooks(d)
     _git(d, "config", "user.email", "t@test.invalid")
     _git(d, "config", "user.name", "Test User")
     (d / "README").write_text("init\n")

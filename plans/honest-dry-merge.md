@@ -1,0 +1,221 @@
+# honest-dry-merge
+
+## Phase map  *(every phase, one block — the ARC and the GATES, never the work detail)*
+
+**Phase p1 — green the gate and land the falsifiable test** *(kill-switch gate)* — **SHIPPED**
+- Enters when: start here.
+- Done signal: `python3 -m unittest discover -s tests` runs with zero errors in `tests.test_dry_merge` and `tests.test_is_branch_merged_into`, and a new red test asserts that a merge probe against a nonexistent ref is NOT reported as a conflict.
+- If it fails: STOP. If the fixtures cannot be made hook-independent, the whole plan has no gate to prove itself against and the approach must be rethought before p2.
+- Shard: `plans/honest-dry-merge-p1.md`
+
+**Phase p2 — commit-free mergeability engine**
+- Enters when: p1 committed and the suite is green.
+- Done signal: `attempt_merge` creates no commit and materialises no worktree unless a test command is configured; a merge that fails for a non-conflict reason returns the new `merge_error` outcome rather than `textual_conflict`; every reader of the outcome vocabulary handles it.
+- If it fails: no gate — fix-forward within the phase.
+- Shard: `plans/honest-dry-merge-p2.md`
+
+**Phase p3 — hook-refusal detection and merge cleanup on the apply path** *(safety gate)*
+- Enters when: p2 committed.
+- Done signal: a refused real merge is reported as a review-gate refusal with the remedy, the half-finished merge is aborted, and a batch ship stops rather than cascading.
+- If it fails: STOP. Shipping refusal detection without the abort makes the wedge worse, because the pre-approval in p4 makes the refusal path routine.
+- Shard: `plans/honest-dry-merge-p3.md`
+
+**Phase p4 — the archive commit stops sweeping the index, and its failure stops being silent** *(safety gate)*
+- Enters when: p3 committed. Runs BEFORE the pre-approval, not after: p5 is what would otherwise make an archive wedge reachable by design.
+- Done signal: the archive commit names the paths it moved; nothing durable happens until it lands; a failure rolls the staged rename back and reaches the operator as a notification rather than a line of cron stderr.
+- If it fails: STOP. Shipping p5 while a failed archive can still strand a plan and wedge the canonical checkout is the ordering this gate exists to prevent.
+- Shard: `plans/honest-dry-merge-p4.md`
+
+**Phase p5 — operator pre-approval on `clu ship`**
+- Enters when: p4 committed. Depends on p3's abort path and p4's archive rollback both existing, because an unused approval never expires and a `--approved` ship is immediately followed by an auto-archive tick.
+- Done signal: `clu ship --direct --yes --approved` arms the review gate's own single-use marker after checkout and completes the merge; a failed merge removes the marker again.
+- If it fails: no gate — fix-forward; p1-p4 stand on their own and already remove the false alarm.
+- Shard: `plans/honest-dry-merge-p5.md`
+
+**Phase p6 — docs, contract and the git floor**
+- Enters when: p5 committed.
+- Done signal: every doc line describing the old worktree-merge mechanism or the three-value outcome vocabulary is correct, and `clu doctor` reports the git version floor.
+- If it fails: no gate — fix-forward.
+- Shard: `plans/honest-dry-merge-p6.md`
+
+## Status & cold-start  *(which phase is NEXT)*
+
+**Approval: APPROVED 2026-08-30**
+**Authored at: 01d0f63**
+
+Approved for a LATER session — no code was written at approval time and no phase has been dispatched. NEXT is p1, cold.
+
+Post-approval correction 2026-08-30, self-checked and recorded here per the local-correction rule: a late-returning research agent found stale "scratch worktree" wording in `docs/operations.md` that p6's Work bullet did not name. Verified this session — there are THREE such lines (`:1129`, `:1138`, `:2570`), not one — and p6's bullet now names all three. Nothing else changed: the file was already in p6's Work and already inside its Done-criteria grep, so this widens no scope contract, moves no phase boundary, and alters no interface or observable behaviour.
+
+The one open decision was not answered, so the drafted default stands: `clu ship --approved` is typed on every ship and is never inferred from configuration or a previous run (p5's locked decision). The operator was shown the alternative — a project-level standing pre-approval — and approved the plan without taking it. Treat the default as approved, not as unexamined; if it is revisited later, that is a p5 restructure and re-audit, not a tweak.
+
+Verification pass 1, 2026-08-30 (5-phase draft) — 120 claims checked, 113 resolve · 39 done criteria covered across 5 shards · 9 interface entries paired · 17 Work bullets carry edge lines (0 missing) · 7 scope traces (0 orphans after fixes) · 3 tasks in 1 tiered phase, file sets disjoint · coherence clean, 0 contradictions · 15 fixed · 0 refuted · 0 uncheckable. **Superseded by pass 2 — this plan is now 6 phases; the counts above describe the pre-restructure draft and are kept only as a record that the pass ran.**
+
+Verification pass 2, 2026-08-30 (after the operator folded the archive path in as p4 and the former p4/p5 became p5/p6) — 66 claims checked, 66 resolve or carry only cosmetic imprecision, 8 citations wrong or incomplete, 5 uncheckable this session, 2 uncited · 7 non-suite done-criterion harnesses checked, all reachable · 51 done criteria (8 master + 43 shard) covered across 6 shards, 1 uncovered and 1 mislabelled · 20 interface entries across 10 Consumes/Produces sections, 1 backward drift · 6 tasks in 2 tiered phases, file sets disjoint · 26 Work bullets carry edge lines (0 missing) · 12 scope traces, 2 incomplete · 6 shards checked for open forks, 2 found · coherence 3 split facts across 7 stated rules, 8 characterizations and the scope contract · 22 fixed · 0 refuted · 1 promoted to the operator · 5 recorded as uncheckable rather than closed.
+
+Fixes, named (pass 1):
+- Master Files-touched gained `end_of_line/skills/clu-plan/SKILL.md` and `tests/test_doctor.py`, both previously absent.
+- Master Background: the claim that the gate's refusal text "has a history of rewording" was FALSE (`git log --follow` shows one commit) → removed, with the five-variants fact kept as the surviving argument.
+- Master Background: the `merge.renameLimit` exceedance claim was UNVERIFIED and was stated as probed → downgraded to an explicitly-flagged open question in p2's Failure modes, and the stderr-carrying decision re-grounded on `merge-tree`'s documented advisory output instead. Nothing in the design now rests on it.
+- Master/p2/p5: the "git 2.40 for `-z` messages" floor was UNVERIFIED → floor narrowed to 2.38 (corroborated in local RelNotes) everywhere, including the doctor threshold in p5's sketch, which said 2.40.
+- Master Done criteria: "/code-review run and findings applied" was covered by no shard's Work → reworded to state that the Phase Completion Cycle discharges it per phase.
+- Gate-script citations were uniformly off by one (`:218-230`→`:219-231`, `:442`→`:443`, `:448`→`:449`) → corrected in master, p3 and p4.
+- p1: an unsettled fork ("expected-failure idiom **or** land it red, whichever matches the convention") → settled on `@unittest.expectedFailure`, since the repo has no such convention to consult and forbids committing red.
+- p1: "git does not error on a missing `core.hooksPath`" carried no citation → now cited as probed this session.
+- p2: "four test modules mock `attempt_merge` … the two rule modules" was wrong on both counts → corrected to three modules, one rule module, all named.
+- p2: three test files listed in the master overview appeared in no task → added to Tasks 1, 2 and 3 respectively, preserving disjointness.
+- p2 Task 2's scope trace justified itself by duplication-avoidance alone → re-anchored to requested outcome (1).
+- p3: the `_merge_was_hook_refused` sketch omitted the hooks-configured check its own Locked decision requires, so it contradicted p3's ungated-repo criterion → sketch now states three conjuncts explicitly.
+- p3: `_ship_apply_one_direct`'s caller lines were wrong (`:5769`/`:5921`) → corrected to `:5727`/`:5915`.
+- p3/p4: the "run it and paste the output" criteria route through ad hoc shell, which this machine's own commit guard blocks (it blocked two research probes and one edit script this session) → both now require the scenario be exercised through `tests/test_ship_apply_direct.py`.
+- The pre-approval phase's marker-sha criterion asserted equality with no presence assertion, so it passed vacuously if the file was never written → now asserts existence first; its Produces line also gained the `--approved` CLI surface that the docs phase consumes.
+- The docs phase's `tests/test_cli_doctor.py` does not exist → corrected to `tests/test_doctor.py`; its scope trace re-argued as SAFETY (the bundled skill is executed by workers) rather than doc tidiness, and its rg check widened to cover `end_of_line/skills/`.
+
+Fixes, named (pass 2 — after the restructure):
+- The git floor disagreed with itself: a master done criterion still said flag below 2.40 while the background finding and the docs phase said 2.38 → master corrected to 2.38.
+- The files-touched list still assigned every documentation file, the bundled skill and the doctor test to p5 → all re-tagged P6, and `tests/test_ship_apply_direct.py` re-tagged "P3, P5" from "P3, P4".
+- `clu verify` was credited to "p5's Done criteria, the last phase" → corrected to p6, which is the last phase.
+- Eight stale phase cross-references left by the renumbering → corrected in p3, p6 and this fix log.
+- The claim that the gate's refusal text "has a history of rewording" survived in p3 twice after being removed from the master → removed there too, with the five-variants fact kept; `git log --follow` shows one commit, `67f7032`.
+- The five refusal-variant line numbers were off by one in four of five positions → corrected to `:364, 411, 414, 426, 449` in the master and p3.
+- Four more citations were wrong: `RuleResult` at `cross_plan_rules.py:461-466` (not `:463-469`), the `EVENT_*` block runs to roughly `:288` (not `:207`), `archive_dir.mkdir` at `cli.py:6318` (not `:6316-6317`), `_persist_worktree_cleanup` at `cli.py:6334-6339` (not `:6329-6335`).
+- p5 still carried the pre-fix caller line `:5921` and the pre-fix gate-script offsets → corrected to `:5727`/`:5915` and `:219-231`/`:443`/`:449`.
+- `_abort_merge` was tagged "consumed by p4" but p4 does not consume it and p5 does → p3's Produces line now names the right consumer for each of its three products.
+- Two open forks left to the worker → both settled: p2 must NOT probe the unverified rename claim (nothing depends on it), and p4 must NOT split `_perform_archive` (that split is now a parking-lot follow-up).
+- p3's abort/batch-stop justification and p4 Task 1's reorder/rollback justification were compressed clauses with no failure sequence → both rewritten as full SAFETY traces with initial state, action and failing outcome.
+- Three unsourced referents → p3 and p4 now name the p1 fixture helpers by symbol and file, p4 cites `_maybe_cleanup_worktree` and `render_plan_auto_archived` by line, and p4 points at the two assertion patterns `tests/test_auto_archive_rule.py` already uses.
+- p2's `worktree add` failure path had no covering done criterion → added.
+- The verification record itself carried pre-restructure counts → regenerated, with pass 1 kept and marked superseded.
+
+**Promoted to the operator rather than fixed:** p5 locks `--approved` as never-implied and never-sticky on internal-consistency reasoning alone, with no operator sign-off. Surfaced at approval.
+
+**Recorded as uncheckable, not closed:** the raw-bytes hex-dump claim about `merge-tree`'s informational section; the delete/modify multi-stage and `file~branch` synthesized-path claims in p2's Failure modes; `git worktree add` from an unreferenced `commit-tree` OID; and `git merge --abort` failing with no merge in progress. The environment's own commit guard blocks re-probing the last two. None is load-bearing: the `-z` requirement stands on `core.quotePath` alone, and the rest are worker guidance rather than design premises.
+
+**p1 SHIPPED** 2026-08-30 — see below for the commit id. The suite is green for the first time in this plan: `Ran 2492 tests` / `OK (expected failures=1)`. The one expected failure is p1's bad-ref test, and p2 removes its decorator.
+
+**Spec check at p1** — tasks 1/1 evidenced (no task tier; both Work files changed and nothing else) · interfaces conform (`Produces: none`) · none uncovered
+
+Downstream sweep at p1 — p2 clean (its reference to removing p1's `@unittest.expectedFailure` decorator survives the mechanism change intact) · p3 1 item corrected · p4 1 item corrected · p5 clean · p6 clean · code: nothing pinned — p1 is the first phase, so no earlier phase's shipped source exists to obsolete · no upstream document declared, so no re-read is owed
+
+The two corrections are the same drift, in the two shards that predicted p1's helper: both said p1 would leave a "constant" for the empty-hooks override, and p1 shipped a **function** (`_disable_hooks(repo)`) because the per-invocation `-c` form the shard sketched cannot reach the `git merge` that `attempt_merge` runs inside its own worktree. p3's lift instruction and p4's Consumes line now name the real symbol and the post-p1 line hints, and p3's claim that `_git` must be lifted is corrected — it is already an alias for `tests/__init__.py`'s `git()`, so there is nothing to lift.
+
+NEXT is **p2**. Read `plans/honest-dry-merge-p2.md` FIRST.
+
+Binding decisions for p2, pulled inline so a compaction that drops the shard still leaves them visible:
+- Classify on the tree OID, never on the exit code alone. A genuine conflict exits 1 with a tree OID on stdout; a nonexistent ref also exits 1 with empty stdout; unrelated histories exit 128. OID present + exit 0 → clean; OID present + exit 1 → conflict; no parseable OID → `merge_error`.
+- Never treat an empty conflicted-file list as clean — `git-merge-tree(1)` says so explicitly, and directory-rename conflicts name zero files.
+- A `merge_error` must not author a follow-up plan. The batch gate rule writes a `merge-resolve-*` plan pair for any non-clean outcome today; a merge that could not be evaluated is not a merge to resolve.
+- p1 left direct evidence for p2's error path: a hook-refused real merge and a bad ref produce byte-identical `MergeResult`s under today's engine. See p1's Decisions & findings.
+
+## Goal
+
+`clu`'s mergeability check currently creates a throwaway merge commit, which fires the operator's machine-wide code-review hook and is then reported as `textual_conflict` with an empty conflict-file list. Replace the probe with a commit-free one, give callers a way to tell a real conflict from any other merge failure, name a genuine review-gate refusal on the real merge path, and let the operator pre-approve one ship so a gated repo can complete unattended.
+
+## Scope contract
+
+- **Requested outcome:** (1) the mergeability check never creates a commit, so project git hooks never fire during it and a hook refusal can no longer be reported as `textual_conflict`; (2) when the real merge into main is refused by a project git hook, `clu` detects that specific refusal and reports it in plain terms with the remedy; (3) `clu ship` gains an operator-supplied pre-approval that lets the real merge land unattended; (4) the archive commit stops sweeping unrelated staged work into itself, and a failed archive is surfaced to the operator and leaves no half-archived state.
+- **Named semantic boundary:** `end_of_line/dry_merge.py::attempt_merge` and the outcome vocabulary its six callers consume; `end_of_line/cli.py`'s direct ship apply path (`_ship_apply_one_direct`); and `end_of_line/cli.py::_perform_archive` with its two callers, `cmd_archive` and `cross_plan_rules.py::auto_archive_rule`.
+- **Explicit inclusions:** replacing the mergeability probe so it creates no commit; a distinct outcome for a merge that failed for a non-conflict reason; hook-refusal detection and merge cleanup on the direct apply path; an operator pre-approval on `clu ship`; a pathspec on the archive commit, its durable steps reordered behind that commit, rollback of the staged rename on failure, and operator-visible reporting of an archive failure.
+- **Explicit exclusions:** no changes to the HealthData repo, to `~/.claude/git-hooks/`, or to `~/projects/abe-skills/hooks/`; no change to `clu`'s worker dispatch sandbox; no change to PR-creation semantics in the `--as-pr` apply path.
+- **Intent class:** bounded outcome.
+
+## Diagnosis
+
+- **Hypothesis:** `attempt_merge` classifies *any* non-zero `git merge` exit as `textual_conflict` (`end_of_line/dry_merge.py:69-84`). The merge is `--no-ff`, so it always creates a commit, which fires `pre-merge-commit`. In a gated repo the hook refuses, the merge exits non-zero, `git diff --diff-filter=U` returns nothing, and the result is a conflict report with zero conflict files.
+- **Falsifiable test:** run the two git-fixture test modules on this machine. If the hypothesis is right, their *fixture commits* are refused by the same hook and the modules error before reaching any assertion.
+- **Test result:** CONFIRMED, run this session.
+  ```
+  $ python3 -m unittest tests.test_dry_merge
+  subprocess.CalledProcessError: Command '['git', '-C',
+  '/var/folders/.../clu-test-repo-7zsitb4r', 'commit', '-m', 'init']'
+  returned non-zero exit status 1.
+  Ran 5 tests in 0.496s
+  FAILED (errors=5)
+
+  $ python3 -m unittest tests.test_is_branch_merged_into
+  Ran 5 tests in 0.452s
+  FAILED (errors=4)
+  ```
+  Corroborated by a direct probe: `git merge-tree --write-tree` runs clean in a repo with the same hooks linked, creating no commit and firing no hook.
+
+## Non-goals
+
+- **The `--as-pr` apply path gains no refusal detection and no pre-approval.** Safety rationale: `_ship_apply_one_as_pr` (`cli.py:6139-6176`) only pushes a branch and calls `gh pr create`; it runs no local merge and creates no local commit, so a local hook refusal is structurally unreachable there. The merge into main happens server-side on GitHub, outside `.git/hooks` entirely. This is a proven peer set on the *validate* half — both PR commands call `attempt_merge` and both inherit p2's fix — but not on the *apply* half, where there is nothing to refuse.
+- **The hook scripts are not modified.** A reserved exit code and a stable machine-readable token would be the better design and would remove the need for structural inference, but those files are the operator's and are out of contract.
+- **No `--no-verify`-style bypass is added to `clu`.** The pre-approval writes the marker the operator's own gate already documents, so approving stays an operator action that `clu` performs on request, rather than a switch that disables review.
+- **Auto-archive gets no approval bypass of any kind.** It runs from cron with no operator present to approve in that moment, which is the same boundary the ship pre-approval protects. This is a genuine peer-set exclusion — the ship apply path and the archive path both commit into the same canonical checkout under the same hooks, and a successful ship spawns the tick that runs the archive — so the asymmetry needs its rationale: the ship's approval is requested by a person at the moment they run the command, and cron has no such moment. Safety is bought instead by scoping the archive commit to `plans/`, which the operator's gate already exempts, plus rollback so a refusal leaves nothing behind. Recovery is an operator-invoked archive after they see the failure notification.
+- **No locking is added between an archive and a concurrent ship.** They share the canonical checkout's index, so a ship starting mid-archive can still see a dirty index. p4 shrinks the window by rolling back rather than leaving residue; a lock is a different design pass and is parked.
+
+## Files touched (overview)
+
+- `end_of_line/dry_merge.py` — P2 — probe rewritten to `merge-tree`/`commit-tree`; worktree only when a suite runs; new outcome.
+- `end_of_line/cli.py` — P2, P3, P4, P5, P6 — outcome readers and the extracted failure-render seam (P2); refusal detection, merge abort, batch-loop stop, new `ExitCode` (P3); archive commit pathspec, durability reorder, rollback, `cmd_archive` reporting (P4); `--approved` flag and marker lifecycle (P5); `clu doctor` git-version check (P6).
+- `end_of_line/cross_plan_rules.py` — P2, P4 — the batch gate rule must not author a merge-resolve follow-up plan for a `merge_error` (P2); `auto_archive_rule` surfaces an archive failure instead of swallowing it, and does not re-notify each tick (P4).
+- `end_of_line/notify.py` — P4 — a new notification kind and renderer for an archive failure.
+- `end_of_line/state.py` — P4 — a new `EVENT_*` constant for the archive failure.
+- `tests/test_auto_archive_rule.py` — P4 — the first test in the suite that actually fails an archive commit.
+- `tests/test_worktree_cleanup.py` — P4 — the assertion at `:275-277` currently encodes the false-green re-run as expected behaviour and must change.
+- `tests/test_dry_merge.py` — P1, P2 — hook-independent fixtures and the bad-ref falsifiable test (P1); engine coverage (P2).
+- `tests/test_is_branch_merged_into.py` — P1 — hook-independent fixtures.
+- `tests/test_cli_validate.py` — P2 — new outcome through `cmd_validate`.
+- `tests/test_dry_merge_gate_rule.py` — P2 — `merge_error` must not fabricate a follow-up plan.
+- `tests/test_ship_apply_direct.py` — P3, P5 — new file: refusal classification, abort, batch stop (P3); marker lifecycle (P5).
+- `docs/contract.md` — P6 — `gate_result.outcome` value set, plus P4's new event type, notify kind and plan-state field.
+- `docs/reference.md` — P6 — outcome list and the worktree-merge mechanism description.
+- `docs/architecture.md` — P6 — dry-merge mechanism, the ship flow, and the auto-archive failure path.
+- `docs/operations.md` — P6 — `clu ship --approved` recipe and the git floor.
+- `README.md` — P6 — `clu ship` flag list.
+- `end_of_line/skills/clu-plan/SKILL.md` — P6 — the bundled skill's ship description must not name a scratch-worktree merge; workers execute this text.
+- `tests/test_doctor.py` — P6 — the git-version health line.
+
+## Background findings  *(cross-phase research ONLY)*
+
+- **Six call sites, not five.** `cli.py:5570` (`cmd_validate`, also reached by the deprecated `clu integrate`), `:5692`, `:5880`, `:6089`, `:6214`, and `cross_plan_rules.py:422` (`dry_merge_gate_rule`). All six compare `outcome` against the bare literal `"clean"`; the `_OUTCOME_*` constants at `dry_merge.py:16-18` are private and never imported, so **every site is already an else-branch** and a new outcome value routes silently to the failure path everywhere.
+- **The supervisor path is the expensive one.** On any non-clean outcome `dry_merge_gate_rule` writes a `merge-resolve-*` follow-up plan pair to disk, notifies gate-dirty, and stamps `gate_result` keyed by `sha_key` so it never re-evaluates until branch tips move (`cross_plan_rules.py:319-362, 434-462`). A false `textual_conflict` therefore costs a dispatched worker sent to resolve conflicts that do not exist.
+- **Classification must key on the tree OID, not the exit code.** Probed at git 2.55.0: `merge-tree --write-tree` exits 1 for a genuine conflict *and* exits 1 for a nonexistent ref, the latter with empty stdout. Only the presence of a leading parseable tree OID separates them. `git-merge-tree(1)` MISTAKES TO AVOID also states: "Do NOT interpret an empty Conflicted file info list as a clean merge; check the exit status." Unrelated histories exit 128.
+- **`-z` is required and must be split on NUL.** Without it, filenames are quoted per `core.quotePath`, which `git-merge-tree(1)` documents and which settles the requirement on its own. A stronger claim — that the informational-messages section embeds raw unescaped bytes, so a path containing a newline breaks a line-based parser — came from a probe that could not be reproduced on re-check; it is recorded as UNCONFIRMED and nothing depends on it.
+- **No `--merge-base`.** `merge-tree` performs recursive ancestor consolidation and handles criss-cross histories automatically, matching a real merge. `git-merge-tree(1)` warns that `--merge-base` cannot express multiple bases and "may cause merge results to differ… losing some changes", so passing it would introduce the divergence it is meant to avoid.
+- **Chaining is the man page's own pattern.** `merge-tree --write-tree` → `commit-tree -p A -p B` → next merge. Both are plumbing and neither runs hooks. Probed: a three-ref chain returned exit 0 and a valid tree.
+- **The structural discriminator for a hook refusal is sound.** `githooks(5)` states `pre-merge-commit` is not run when a merge conflicts. So on the real merge path, "merge failed AND the unmerged index is empty" cannot be a conflict. Refusal stderr is prose prefixed `BLOCKED:`, with five distinct variants in that one script (`:364, 411, 414, 426, 449`) — usable as a label, never as the test. (An earlier draft also claimed the text had a history of rewording. That is FALSE and is removed: `git log --follow` on the gate script shows exactly one commit has ever touched it. The five-variants fact and `githooks(5)` carry the argument without it.)
+- **`--ff-only` creates no commit and is therefore never refused** (`cli.py:5774-5779`). Only the `--no-ff` fallback at `:5783-5789` can be.
+- **A refusal leaves the checkout mid-merge.** Probed: `MERGE_HEAD` and a staged merge survive, and `git diff --diff-filter=U` is empty. Nothing in `end_of_line/` ever aborts a merge — grep for `MERGE_HEAD` and `merge --abort` finds nothing. The wedge then trips the canonical-dirty guard at `cli.py:5673-5687` and `:5842-5856`, blocking the next ship of any unrelated plan.
+- **The gate's approval path is a plain file and is scriptable.** `<gitdir>/code-review-skip-once` containing the current HEAD sha (`git-pre-commit-review-gate.sh:219-231`, honoured at `:443`, documented as the operator route at `:449`). `gitdir` comes from `git rev-parse --absolute-git-dir`, so records are per-worktree. The pre-hook recognises the marker without consuming it; `git-post-commit-retire-marker.sh:186-195` deletes it once a commit moves HEAD. An unused approval therefore never expires on its own.
+- **`_ship_apply_one_direct` checks out main before merging** (`cli.py:5766-5772`), which moves HEAD — so a marker must be armed *after* the checkout, at main's tip.
+- **This repo is ungated; its test fixtures are not.** `end-of-line` sets a repo-local `core.hooksPath` pointing at its own `.git/hooks` (only `post-checkout`, `post-commit`), so the review gate never runs here. Throwaway repos created in tmpdirs inherit the *global* path and are gated, which is why the two fixture modules are red.
+- **The outcome vocabulary is a published contract**, `docs/contract.md:199` and `docs/reference.md:1720`. Precedent is additive-optional with no `schema_version` bump (`contract.md:171,187,193,247`).
+- **`ExitCode` has no member meaning "a gate refused this"** (`cli.py:277-298`, OK through `QUEUE_CAP = 11`); the enum is append-only.
+- **git floor: 2.38**, corroborated in the local Homebrew `RelNotes/2.38.0.adoc` ("`git merge-tree` learned a new mode where it takes two commits and computes a tree"). An earlier draft also asserted 2.40 for `-z` message parsing; that is **UNVERIFIED** — no local RelNotes from 2.38 through 2.41 mentions it — so the floor this plan states and checks is **2.38 and nothing higher**. The project declares only `requires-python>=3.11` (`pyproject.toml:9`). `cmd_doctor` (`cli.py:3046-3058`) is a `_print_*_health` chain and is the natural home for a version check.
+- **The archive commit carries no pathspec** (`cli.py:6355-6361`), so it commits the whole index and sweeps any unrelated staged work into an archive commit. The operator's review gate deliberately exempts `plans/` (`~/.claude/git-hooks/pre-commit:154`: "What deliberately stays outside: README.md and plans/"), so a plans-only archive commit passes cleanly — which means the swept unrelated code file is what turns an archive commit into a refusal, and the pathspec is the root-cause fix rather than a tidiness one.
+- **`_perform_archive` does every durable step BEFORE the commit that can fail.** Order today: worktree cleanup → `git mv` (stages a rename) → state write → `op_archive_events` → `git commit` (`check=True`, raises) → `registry.unregister`. The events archival is documented as unresumable (`cli.py:6337-6345`), so a failed archive permanently loses history for a plan that was never archived.
+- **A failed archive strands the plan silently and forever.** `_persist_worktree_cleanup` writes `worktree = None`, and `auto_archive_rule` skips any plan with no worktree record (`cross_plan_rules.py:562-563`) — so there is no retry, no second notification, and the only trace is a `log.warning` on cron stderr (`:569-576`). The staged rename then trips the ship paths' dirty-checkout guards (`cli.py:5673-5687`, `:5842-5856`) for every unrelated plan.
+- **There is no rollback of a staged `git mv` anywhere in the package**, and no `git reset` at all.
+- **A manual `clu archive` re-run after a failure is a false green:** the files were already moved, so `sources` is empty, `plan_moved` stays False, the commit block is skipped, and it prints "no worktree to clean" and returns `ExitCode.OK` while the rename is still staged.
+- **`tests/test_worktree_cleanup.py:275-277` asserts that second run returns 0** — the accidental idempotence is encoded as expected behaviour, which is why none of this surfaced. No test in the suite has ever failed an archive commit.
+- **A `--approved` ship spawns the tick that runs the archive.** `_spawn_post_action_tick` fires on ship success (`cli.py:5736`, default `tick_on_action: True`), and the gate's marker is deleted by a `post-commit` hook on any commit that moves HEAD — so the approval the ship consumed is gone before the archive commits. Without the pathspec fix this makes an archive failure the guaranteed next step after every gated unattended ship, which is why p4 runs before p5.
+- **`merge-tree` writes advisory text to stderr that the exit status does not encode** — informational conflict messages go to stdout, `hint:`-style advisories to stderr. Discarding stderr therefore loses signal no return value carries, which is the grounded reason p2 keeps it. A stronger claim appeared in an earlier draft — that exceeding `merge.renameLimit` silently changes the merge verdict — and it is **UNVERIFIED**: `git help git-config` documents the knob and its 7000 default but says nothing about the exceedance behaviour, and the original probe was not reproducible. It is carried in p2's Failure modes as an open question and **nothing in the design depends on it**.
+- **The five failure-print blocks are verified byte-identical in two pairs and have already drifted.** `cli.py:5697-5709` ≡ `:6094-6106`; `cli.py:5885-5896` ≡ `:6219-6230`; `cmd_validate` at `:5577-5585` is a close third variant. The two batch copies silently omit `test_exit_code` and `stderr_tail`.
+
+## Done criteria  *(plan-level)*
+
+- `python3 -m unittest discover -s tests` is green, with a pass count reported, and the count exceeds the pre-plan baseline (the baseline itself is red: 9 errors across two modules).
+- A `clu validate` or `clu ship --check` run inside a repo whose `pre-merge-commit` hook refuses everything reports `clean` for a genuinely mergeable branch — the end-to-end proof that no hook fires during the check.
+- A refused real merge prints a review-gate refusal naming the remedy, leaves the canonical checkout clean (no `MERGE_HEAD`), and exits with the new `ExitCode`.
+- `clu ship --plan <slug> --direct --yes --approved` completes a merge in that same gated repo, and the marker is gone afterwards.
+- A failed archive leaves the canonical checkout clean and the plan files where they started, reports itself to the operator exactly once, and can be retried successfully; and a successful archive commits only the plan files, leaving any unrelated staged work untouched.
+- Every doc line listing the outcome vocabulary or describing the scratch-worktree merge is correct; `clu doctor` reports the git version and flags anything below **2.38**.
+- `clu verify` green — it runs basedpyright, which `partest` does not. Asserted in p6's Done criteria, the last phase.
+- Every phase ran `/code-review` and applied its findings before committing. This is discharged by the Phase Completion Cycle's step 2 at each phase rather than by any shard's Work; it is recorded here so the plan's exit states that it happened, and a phase that skipped it leaves this criterion unmet.
+
+## Parking lot
+
+- **A lock between a concurrent archive and ship.** They share the canonical checkout's index with no coordination, so a ship starting mid-archive can see a dirty index it did not cause. p4 shrinks the window by rolling back instead of leaving residue, but the race remains. Its own design pass; deserves a follow-up issue.
+- **`cmd_unregister_all_archived` treats a missing master plan file as proof of archival** (`cli.py:2344`), so it would prune a half-archived plan. p4's rollback removes the state that makes this reachable, so it is no longer a live hazard — but the inference is still wrong on its own terms.
+- **`is_branch_merged_into` hardcodes `origin/main`** (`state.py:56-84`) while the archive cleanup path resolves the default branch (`cli.py:1789-1809`). The disagreement is what opens the retained-ahead re-fire case; not reachable as a failure today.
+- **`_perform_archive`'s `unregister` boolean makes it two functions in a trenchcoat** — an operator archive and a supervisor archive with different finalisation. p4 deliberately reorders around it without splitting it, because splitting would change the surface both callers bind to in the same commit that changes their failure handling. The split is a real follow-up on its own.
+- **`timeout=300` is never overridden by any caller**, so a real suite over five minutes reports `suite_failed` with `<timeout after 300s>` and `test_exit_code=-1`, a sentinel that collides with signal-death return codes and is documented nowhere (`docs/contract.md:199` lists neither). Worth a follow-up.
+- **`merged_branches` echoes the input list even when nothing merged** (`dry_merge.py:82`), and `stderr_tail` may hold stdout (`:118`). Cosmetic today; misleading in a bug report.
+- **`cmd_validate` still prints `integrate:` in a skip message** (`cli.py:5554`) after the verb was deprecated.
+- **Validate merges against local `main` while ship eligibility is computed against `origin/main`** (`cli.py:5686`). Not reachable as a failure today, but the asymmetry is unexplained.
+- **The scratch tmpdir leaks if `git worktree add` fails**, warned only to stderr and therefore invisible under cron (`dry_merge.py:128-138`). p2 removes most of this path's reachability but does not audit the leak.
+- **Doc drift found in passing:** `ExitCode.INVALID_VALUE` is missing from `docs/contract.md:567` and from `docs/conventions.md`; `conventions.md` says "eight-priority chain" where `CLAUDE.md` says eleven.
+- **A reserved exit code and a stable token in the hook scripts** would replace structural inference with a contract. Out of scope by explicit exclusion; worth raising with the operator separately.
