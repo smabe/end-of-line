@@ -241,7 +241,12 @@ def _blockers_block(blockers: list[dict], budget: int) -> str:
     if not blockers:
         return ""
     total = len(blockers)
-    room = budget - len(BLOCKER_SECTION_HEADER) - len(BLOCKER_REPLY_INSTRUCTION) - _BLOCKER_FOOTER_RESERVE
+    room = (
+        budget
+        - len(BLOCKER_SECTION_HEADER)
+        - len(BLOCKER_REPLY_INSTRUCTION)
+        - _BLOCKER_FOOTER_RESERVE
+    )
     parts: list[str] = []
     shown = 0
     for b in blockers[:MAX_BLOCKERS]:
