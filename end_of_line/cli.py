@@ -5654,7 +5654,7 @@ def cmd_validate(args) -> int:
                 branches.append(branch)
             else:
                 print(
-                    f"integrate: branch {branch!r} not found for {p.slug!r}, skipping",
+                    f"validate: branch {branch!r} not found for {p.slug!r}, skipping",
                     file=sys.stderr,
                 )
         if len(branches) < 2:

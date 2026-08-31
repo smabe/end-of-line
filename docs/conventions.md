@@ -100,6 +100,11 @@ clu can return:
 | 5 | `SPAWN_CAP` | Per-phase spawn cap exceeded |
 | 6 | `UNKNOWN_TASK` | `task-done` referenced a task id with no live record |
 | 7 | `STATUS_TRANSITION` | `pause / resume / retry` against a status that doesn't allow it |
+| 8 | `INVALID_VALUE` | An argument's value was rejected on its own terms — e.g. `clu ship --approved` in `as_pr` mode |
+| 9 | `REPAIR_DECLINED` | A repair worker declined the job — "I won't touch this, it would lose data". Legibility only: clu validates the result regardless of the code |
+| 10 | `WORKTREE_SETUP_FAILED` | A step AFTER worktree creation failed (a state save, say) and clu tore the worktree and branch back down — distinct so callers can tell it from an invalid-slug or status-transition refusal |
+| 11 | `QUEUE_CAP` | Per-phase `clu queue add` cap exceeded (operator path is uncapped) |
+| 12 | `REVIEW_GATE_REFUSED` | A project commit hook refused the real merge into main during `clu ship --direct` |
 
 Failures go through the `_die` helper:
 
@@ -445,7 +450,7 @@ has no `plans/shipped/` is a no-op.
   invites supply-chain headaches, and almost always replaces ten
   lines of stdlib with a hundred lines of dependency. Bring a real
   justification (and a real benchmark) if you propose one.
-- **One tick = one action.** `supervisor.tick` walks an eight-priority
+- **One tick = one action.** `supervisor.tick` walks an eleven-priority
   chain and the first match wins; the function returns after the
   single action and never does two things in one tick. If a tick
   *needs* to do two things (release a stale claim *and* dispatch the
