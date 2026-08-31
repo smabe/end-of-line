@@ -1354,7 +1354,7 @@ with **`clu ship`** — one verb, one approval. Two modes; the
 project's `.orchestrator.json` `dispatch.ship_mode` picks the default:
 
 - **`ship_mode: "direct"`** (default): `clu ship --plan X --yes`
-  validates (dry-merge + suite), checks out main, merges (FF-first
+  validates, checks out main, merges (FF-first
   then merge-commit fallback), pushes origin main, and triggers an
   immediate tick so `auto_archive_rule` cleans up the worktree
   without waiting for cron. The feature branch is NOT pushed to
@@ -1377,6 +1377,27 @@ and don't halt the batch.
 
 Preview form: drop `--yes` to see the action list without applying.
 Validate-only form: `--check`.
+
+**What "validates" means.** The mergeability check is `git merge-tree
+--write-tree` chained through `commit-tree` — plumbing that creates no
+commit, fires no git hook, and checks nothing out. A scratch worktree
+appears only when `test_command` is configured, to run the suite in.
+Do not describe or diagnose it as a real merge in a throwaway
+worktree; it stopped being one, and the old shape is why a repo with a
+commit gate used to see every batch reported as a conflict with zero
+conflicting files. Four outcomes: `clean`, `textual_conflict`,
+`suite_failed`, and `merge_error` (the merge could not be evaluated at
+all — a bad ref, unrelated histories — for which no merge-resolve
+follow-up plan is written, because there is no conflict to resolve).
+
+**In a repo whose commit hooks gate code review**, the real merge into
+main during a direct ship can be refused. `clu ship` names that
+specifically: exit `12` (`REVIEW_GATE_REFUSED`), the half-finished
+merge aborted, the remedy in the message, and a `--all-done` batch
+stopped rather than cascading. `clu ship --plan X --direct --yes
+--approved` is the operator pre-approving that one merge — it arms the
+gate's own single-use marker rather than skipping any hook, is typed
+per ship, and is refused in `as_pr` mode. Never suggest `--no-verify`.
 
 Flag overrides config: `clu ship --plan X --as-pr --yes` (or
 `--direct --yes`) forces a mode for one-off ships.

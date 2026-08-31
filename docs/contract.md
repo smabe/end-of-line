@@ -196,10 +196,27 @@ Plan state is normalized across six tables in the project database. The full DDL
     "sha_key": "<sorted HEAD SHAs joined by |>",
     "ts": "ISO8601",
     "batch_id": "my-batch",
-    "outcome": "clean | textual_conflict | suite_failed",
-    // Present only on dirty outcomes:
+    "outcome": "clean | textual_conflict | suite_failed | merge_error",
+    // `merge_error` is additive-optional (no schema_version bump) and means
+    // the merge could not be EVALUATED at all — a branch that doesn't
+    // resolve, unrelated histories, a checkout the repo refused. Distinct
+    // from `textual_conflict`, where a real merge really did conflict:
+    // there is nothing for anyone to resolve, so NO follow-up plan is
+    // written for it. Readers that only special-case "clean" route it to
+    // their failure branch, which is correct but says the wrong thing.
+    // Present only on dirty outcomes, and never on `merge_error`:
     "follow_up_plan": "merge-resolve-<batch>-<YYYYMMDDhhmm>.md"
   },
+
+  // Optional, additive. Stamped by auto_archive_rule when an archive it
+  // attempted did not land; absent until that happens, and removed by the
+  // next archive that succeeds. Its presence is what stops the rule from
+  // re-notifying every tick — a rolled-back archive leaves the plan
+  // eligible again immediately. `reason` is one of the `ARCHIVE_FAILED_*`
+  // classifications (`hook_refused | git_error | timeout | residue |
+  // internal_error`), the same vocabulary the `archive_failed` event
+  // carries.
+  "archive_failure": {"reason": "hook_refused", "ts": "ISO8601"},
 
   // Every event also carries an `id` — the `events` table's autoincrement
   // rowid, monotonic per project and the cursor streaming readers resume
@@ -214,6 +231,7 @@ Plan state is normalized across six tables in the project database. The full DDL
     {"ts": "ISO8601", "type": "phase_worker_dead_reported", "phase": "...", "pid": 12345, "log_path": "plans/.orchestrator/logs/<phase>.<session>.log", "reporter": "heartbeat_daemon"},
     {"ts": "ISO8601", "type": "task_spawned",    "task": "task-1", "source": "simplify"},
     {"ts": "ISO8601", "type": "plan_completed"},
+    {"ts": "ISO8601", "type": "archive_failed", "branch": "clu/<slug>", "reason": "hook_refused | git_error | timeout | residue | internal_error", "detail": "<git output>"},
     {"ts": "ISO8601", "type": "queue_popped",   "slug": "...", "added_at": "...", "added_by": "operator | worker", "position": 1},
     {"ts": "ISO8601", "type": "queue_appended", "slug": "...", "source_plan": "...", "source_phase": "...", "source_token_fp": "...", "reason": "...", "position": 1},
     {"ts": "ISO8601", "type": "queue_rejected", "slug": "...", "source_plan": "...", "source_phase": "...", "reason": "cap | missing_plan_file"},
@@ -254,6 +272,7 @@ Plan state is normalized across six tables in the project database. The full DDL
 ### Cleanup / terminalization semantics
 
 - `plan_abandoned` — emitted by `state.terminalize` when a non-terminal (`running`) plan is torn down: `clu unregister` of a still-running plan, or the registry-independent zombie sweep (`supervisor.sweep_zombie_states`). The status flips to `halted` (no new `abandoned` status — the event carries the provenance) and the worker process group is best-effort reaped. `terminalize` is compare-and-set: a no-op on an already-terminal plan, so a cron tick racing a manual cleanup can't double-fire it. The `reason` field distinguishes `"unregister"` from `"zombie_sweep"`. Additive-optional: no `schema_version` bump.
+- `archive_failed` — emitted by `auto_archive_rule` when the archive it attempted did not land. Fields: `branch`, `reason` (one of `hook_refused | git_error | timeout | residue | internal_error`), `detail` (the git output as received). The archive is all-or-nothing: the staged rename is rolled back, so the plan is left exactly as it was — still registered, its history still in the hot `events` table, its files still in `plan_dir`. What is NOT restored is the worktree and its branch; those are torn down before the commit is attempted, and the notification says so. A `KIND_PLAN_ARCHIVE_FAILED` fires once, deduped by the `archive_failure` head field written in the same transaction — without it a rolled-back archive is eligible again on the very next tick and would ping every minute. Recovery is an operator-run `clu archive`, which clears the field on success. Additive-optional: no `schema_version` bump.
 
 ### Operator claim-control event semantics
 
@@ -486,7 +505,7 @@ Optional fields alongside `dispatch` and `notify`:
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `plan_dir` | string | `"plans"` | Subdirectory under `project_root` that holds plan files and `.orchestrator/` |
-| `test_command` | string \| null | null | Shell command run inside the scratch worktree by `dry_merge.attempt_merge` and `clu integrate`. Absent or null → textual-merge-only mode (no suite run). Treated as `shell=True`; the operator owns trust. Example: `"python3 -m unittest discover -s tests"` |
+| `test_command` | string \| null | null | Shell command run by `dry_merge.attempt_merge` (and so by `clu validate` / `clu ship`'s validate gate) against the merged tree. Setting it is what makes the check materialise a scratch worktree at all: with no command there is nothing to run in one, and the mergeability answer comes from plumbing that checks out nothing. Absent or null → textual-merge-only mode (no suite run). Treated as `shell=True`; the operator owns trust. Example: `"python3 -m unittest discover -s tests"` |
 | `auto_archive` | bool | `true` | When `true`, clu automatically archives every `STATUS_DONE` plan whose worktree branch is an ancestor of `origin/main` on the next cron tick. Set `false` to require manual `clu archive` + `clu unregister`. Non-bool values (strings, integers) raise `ConfigError` at load time. |
 
 ### `dispatch.repair_command` — deprecated and ignored
@@ -554,8 +573,9 @@ The outbound router (`notify.py`) classifies every send by kind. Quiet hours, wh
 | `KIND_STUCK_BLOCKER` | Open blocker un-consumed for >30 min; re-pings every 30 min | Gated |
 | `KIND_STALLED_CLAIM` | Live claim's lease expired with plan status `running`; one-shot per claim | Gated |
 | `KIND_GATE_CLEAN` | Dry-merge gate ran; all batch branches textually/suite-clean | Gated |
-| `KIND_GATE_DIRTY` | Dry-merge gate ran; textual conflict or suite failure found | Gated |
+| `KIND_GATE_DIRTY` | Dry-merge gate ran; textual conflict or suite failure found — also carries the `merge_error` outcome, whose body comes from `render_gate_error` and names no follow-up plan because none is written | Gated |
 | `KIND_PLAN_AUTO_ARCHIVED` | `auto_archive_rule` detected a merged branch and completed cleanup | Gated |
+| `KIND_PLAN_ARCHIVE_FAILED` | `auto_archive_rule` tried to archive and the commit did not land; fires at most once per plan, deduped by the `archive_failure` head field | Gated |
 | `KIND_QUOTA_PAUSED` | Quota death with a parseable reset; project pauses until reset, then auto-resumes | Gated |
 | `KIND_QUOTA_RESUMED` | Dispatch gate cleared the quota pause after the canary survived | Gated |
 | `KIND_QUOTA_STUCK` | Quota death whose reset didn't parse; no auto-resume horizon | **Bypass** |
@@ -578,9 +598,11 @@ Inbox-vs-iMessage asymmetry: every `notify()` call with `plan_slug` + `project_r
 | 5 | `SPAWN_CAP` | `--max-spawns-per-phase` exceeded |
 | 6 | `UNKNOWN_TASK` | Named task / blocker / queue entry not found |
 | 7 | `STATUS_TRANSITION` | Refused state change (pause → resume on `done`, etc.) |
+| 8 | `INVALID_VALUE` | An argument's value was rejected on its own terms — e.g. `clu ship --approved` in `as_pr` mode, where there is no local merge to approve |
 | 9 | `REPAIR_DECLINED` | **Retired.** The repair worker it belonged to is gone (see "Auto-repair contract — deleted"). The number stays reserved so the other codes keep their values. |
 | 10 | `WORKTREE_SETUP_FAILED` | `clu init --worktree` rolled back: git worktree add succeeded but a downstream step (state save) failed, and we tore the worktree + branch back down |
 | 11 | `QUEUE_CAP` | Worker tried `clu queue add` but exceeded `max_queue_adds_per_phase` (default 3). Operator path is uncapped. |
+| 12 | `REVIEW_GATE_REFUSED` | A project commit hook — a code-review gate, in practice — refused the real merge into main during `clu ship --direct`. Distinct from `GENERIC` because nothing is wrong with the branch, the plan or the checkout: the operator has to review or approve, and retrying changes nothing. The half-finished merge is aborted before this returns, and a batch ship stops rather than attempting the plans behind it. |
 
 ## Plan markdown contract
 

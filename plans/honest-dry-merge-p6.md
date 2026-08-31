@@ -47,6 +47,32 @@ See the master `plans/honest-dry-merge.md`. The decisions binding this phase:
 - **Alternatives considered:** A hard runtime check in `dry_merge` that refuses to run below the floor — rejected as heavier than warranted while the project has no evidence of a below-floor machine, and it would turn a diagnosable warning into a hard failure at ship time. Revisit if the clean-clone canary ever runs somewhere older.
 - **Evidence:** the local Homebrew `RelNotes/2.38.0.adoc` for `--write-tree`; `pyproject.toml:9` declares only the Python floor; `scripts/canary.sh` tests that floor; `cli.py:3046-3058` for the doctor chain.
 
+### Finding: the skill manifest is a HIDDEN dependency of any bundled-skill edit
+Editing `end_of_line/skills/*/SKILL.md` without re-running `scripts/gen_skill_manifest.py` turns the suite red at `tests/test_skill_sync.py:444`, which hard-fails when a bundled skill's current hash is absent from the manifest. Nothing in this shard, the master's Files-touched list, or the skill file itself says so — the only warning is in the generator's own docstring. **Any future phase that touches a bundled skill needs `end_of_line/skills_manifest.json` in its Work list.** It was added here as an unavoidable unlisted file.
+
+### Finding: three doc claims were stale in ways this shard did not predict
+- `docs/reference.md` said `_ship_apply_one_direct` returns `(success: bool, message: str)`. p3 changed it to `(ExitCode, str)` — precisely the change p3's own record calls necessary ("a bool cannot carry WHICH failure") — and the doc was never updated. Its parameter list was also missing both keyword-only arguments.
+- `docs/reference.md` said `cmd_archive` surfaces `WORKTREE_SETUP_FAILED` when `git mv` fails. False after p4: the archive path now returns `REVIEW_GATE_REFUSED` or `GENERIC`, and that constant survives only in the `init --worktree` rollback paths.
+- `docs/contract.md` carried a FOURTH stale scratch-worktree line the shard did not know about, in the `test_command` config-schema row (which also still credited the deprecated `clu integrate`). The shard located three in `operations.md`; this one is in a file already in Work but outside the done-criteria grep.
+
+### Finding: the bundled skill never contained the phrase this shard predicted
+There was no "scratch worktree" wording in `end_of_line/skills/clu-plan/SKILL.md` at all. What was wrong was subtler and more expensive: "validates (dry-merge + suite)" reads as a real merge in a throwaway tree, which is exactly the wrong mental model a worker would diagnose from. That is what was corrected, plus a new description of the gated-repo path — a worker told only to run `clu ship --yes` and handed exit 12 otherwise has no way to interpret it.
+
+### Finding: the FF-first rationale edge is moot
+The code comment citing it says "see docs/architecture.md for the rationale" with no line number, so moving the rationale text breaks no pointer. Nothing needed doing.
+
+### Finding: `docs/_outline.md` needed no change
+Adding an H2 inside `operations.md` stays within its declared ownership (install / prerequisites / troubleshooting) and moves no topic across owners. The outline's "Proposed additions: None required" is about new FILES.
+
+### Note: `clu doctor` will report `clu-plan` as drifted until reinstalled
+Expected consequence of editing a bundled skill — `clu install-skill --only clu-plan --force` clears it. Not a defect.
+
+### Decision: the stale `clu validate --help` string was fixed here  *(status: active — the worker STOPPED on it and the dispatching session decided)*
+`cli.py`'s `validate` subparser help said "Dry-merge a batch's branches in a scratch worktree", false after p2 in exactly the way the three `operations.md` lines were — indeed `operations.md:2680` had been copied from it. The worker correctly stopped rather than editing a user-visible surface the phase does not name. Settled by the plan's own master Done criterion, "Every doc line listing the outcome vocabulary or describing the scratch-worktree merge is correct": a `--help` string is documentation the operator reads, `cli.py` was already in this phase's Work, and shipping a plan whose stated exit is "no line describes the retired mechanism" while the most-read line still did would defeat the criterion. No test asserted on the old wording.
+
+### Review finding, FIXED in this phase: an unsupported claim in the new documentation
+`/code-review` found the auto-archive safety paragraph resting on "a pathspec most gates exempt" — an unverifiable generalization about other people's hooks, in the one place explaining why cron gets no approval path. A `plans/` exemption is this operator's specific configuration, not a property of review gates at large. Rewritten to say what the project can support: the commit is as small as it can be and carries no source; if your gate exempts plan documents, as some do, it passes; and if it refuses anyway, the archive rolls back and tells you. Same defect class this phase exists to remove, caught arriving inside the documentation that removes the others.
+
 ## Failure modes to anticipate
 
 - Doc line numbers cited here were measured at `01d0f63` and FIVE phases have committed since. Re-anchor by grepping the surrounding text, not by trusting the line number.

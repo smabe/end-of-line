@@ -32,7 +32,7 @@
 - If it fails: no gate — fix-forward; p1-p4 stand on their own and already remove the false alarm.
 - Shard: `plans/honest-dry-merge-p5.md`
 
-**Phase p6 — docs, contract and the git floor**
+**Phase p6 — docs, contract and the git floor** — **SHIPPED**
 - Enters when: p5 committed.
 - Done signal: every doc line describing the old worktree-merge mechanism or the three-value outcome vocabulary is correct, and `clu doctor` reports the git version floor.
 - If it fails: no gate — fix-forward.
@@ -136,7 +136,7 @@ Downstream sweep at p4 — p5 clean · p6 1 item extended · code: **p4 obsolete
 - **p6** gained p4's exact shipped names, including the one that is easy to get wrong: the plan-state field is `archive_failure`, while the event type is `archive_failed`. They differ deliberately — the event already owns that literal, and a head field sharing it would read as the same thing in a state dump.
 - **p5 is clean** and needs nothing from p4, which is the ordering working as designed: p4 exists so that p5's pre-approval cannot make an archive wedge reachable.
 
-**p5 SHIPPED** 2026-08-31 — see below for the commit id. `Ran 2557 tests` / `OK`. `clu ship --direct --yes --approved` arms the review gate's own single-use marker at main's tip after the checkout, lands a merge the gate would otherwise refuse, and removes the marker again whichever way the merge went.
+**p5 SHIPPED** 2026-08-31, commit `1a7de7b`. `Ran 2557 tests` / `OK`. `clu ship --direct --yes --approved` arms the review gate's own single-use marker at main's tip after the checkout, lands a merge the gate would otherwise refuse, and removes the marker again whichever way the merge went.
 
 **Spec check at p5** — tasks 1/1 evidenced (no task tier) · interfaces conform (`_arm_review_skip`, `_disarm_review_skip`, the `approved` keyword and the CLI flag all shipped as approved) · none uncovered · +1 file re-evidenced after the review fix (`tests/test_ship_apply_direct.py`), scope revalidated
 
@@ -144,15 +144,17 @@ Downstream sweep at p5 — p6 1 item extended · code: **nothing obsoleted, one 
 
 - **p6** gained p5's exact shipped surface, plus the two behaviours its operations recipe has to state because neither is obvious: the disarm is unconditional (a `--ff-only` merge moves HEAD without creating a commit, so no post-commit retire hook ever fires and clu's own cleanup is the only thing that removes the marker), and a batch `--approved` arms one approval per plan at each plan's own sha.
 
-NEXT is **p6**. Read `plans/honest-dry-merge-p6.md` FIRST.
+**p6 SHIPPED** 2026-08-31 — see below for the commit id. `Ran 2562 tests` / `OK`, basedpyright 0 errors, ruff clean repo-wide. **This was the last phase; every plan-level Done criterion is met and the plan is ready to ship.**
 
-Binding decisions for p6, pulled inline so a compaction that drops the shard still leaves them visible:
-- The outcome vocabulary is a published contract and the extension is additive-optional. Precedent exists for adding a value without a `schema_version` bump — do NOT bump it.
-- **The git floor is 2.38 and 2.38 only, and this question is CLOSED** — see p2's record. `git-merge-tree(1)` as published for 2.38.0 documents both flags the engine uses, `-z` and `--name-only`. Do not raise the threshold and do not re-derive it from RelNotes, which are silent about the options.
-- `clu doctor` is a `_print_*_health` chain; the version check follows that shape rather than inventing a second reporting idiom.
-- This phase is documentation and a health check, not behaviour. If a doc line cannot be made true without changing code, that is a finding for the previous phase, not a fix to make here.
-- The bundled `clu-plan` SKILL.md is READ AND ACTED ON by every dispatched worker, so a stale line there is an instruction a worker follows into a wrong diagnosis — treat it with the care of code, not prose.
-- Every `cli.py` and doc line number in the shard was measured at `01d0f63`; FIVE phases have committed since. Re-anchor by grepping, never by trusting a number.
+**Spec check at p6** — tasks 1/1 evidenced (no task tier) · interfaces conform (`_print_git_health() -> None`, consumed by `cmd_doctor` only, as approved) · 1 uncovered file, `end_of_line/skills_manifest.json`, resolved as a planning defect — `tests/test_skill_sync.py` hard-fails when a bundled skill's hash is missing from it, so editing the skill without regenerating leaves the suite red, and nothing in the plan said so · +2 files re-evidenced after the review fix and the help-string decision (`docs/operations.md`, `end_of_line/cli.py`), scope revalidated
+
+Downstream sweep at p6 — no unshipped shards remain, so the shard half is vacuous by construction · code: **nothing obsoleted; three stale doc claims from EARLIER phases were corrected here, which is this phase's whole job** — `reference.md` still described p3's `_ship_apply_one_direct` as returning a bool, still credited `cmd_archive` with an exit code p4 removed, and `contract.md` carried a fourth stale scratch-worktree line the shard never located · no upstream document declared, so no re-read is owed
+
+- **The stale `clu validate --help` string was decided rather than asked.** The worker correctly STOPPED on it as a user-visible surface the phase does not name; the master's own Done criterion ("every doc line describing the scratch-worktree merge is correct") settles it, `cli.py` was already in Work, and no test asserted the old wording.
+- **Recorded for any future phase:** a bundled `SKILL.md` edit requires regenerating `end_of_line/skills_manifest.json`, or the suite goes red. This is now written into p6's findings because the only existing warning is inside the generator's docstring.
+
+**PLAN COMPLETE.** All six phases shipped: `24047a5` → `1cb9fbe` → `7249aa9` → `7178584` → `1a7de7b` → this commit. Next step is `/plan ship honest-dry-merge`, which walks the parking lot and archives the master and all six shards together.
+
 
 ## Goal
 

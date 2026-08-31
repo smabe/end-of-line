@@ -310,9 +310,11 @@ resolved path escaping `<project>/<plan_dir>/.orchestrator/`.
 **Key types and functions**
 
 - `ProjectConfig` — dataclass: `project_root`, `plan_dir`, `dispatch`,
-  `notify`, `test_command: str | None` (shell command run inside the
-  scratch worktree by `dry_merge.attempt_merge`, `cmd_validate`, and
-  `cmd_ship`'s validate gate; null = textual-merge-only).
+  `notify`, `test_command: str | None` (shell command run against the
+  merged tree by `dry_merge.attempt_merge`, `cmd_validate`, and
+  `cmd_ship`'s validate gate; null = textual-merge-only). Setting it is
+  also what makes the check materialise a scratch worktree — with no
+  command there is nothing to run in one.
 - `DispatchSpec.ship_mode: str` — project default for `clu ship` mode
   resolution when neither `--direct` nor `--as-pr` is passed. Values:
   `"direct"` (local merge + push, default) or `"as_pr"` (open a PR
@@ -1717,25 +1719,55 @@ branches. No state I/O; no cross-plan rule logic. Called by
 
 **Key types and functions**
 
+- `OUTCOME_CLEAN`, `OUTCOME_TEXTUAL_CONFLICT`, `OUTCOME_SUITE_FAILED`,
+  `OUTCOME_MERGE_ERROR` — the published outcome vocabulary, exported so
+  callers compare against a constant instead of a bare literal.
+  `merge_error` means the merge could not be EVALUATED at all (a branch
+  that doesn't resolve, unrelated histories, a checkout the repo refused)
+  and is distinct from `textual_conflict`, where a merge really did
+  conflict and there is something to resolve.
 - `MergeResult` — dataclass: `outcome` (`"clean" | "textual_conflict" |
-  "suite_failed"`), `conflict_files`, `test_exit_code`, `stderr_tail`,
-  `merged_branches`, `base_sha`.
+  "suite_failed" | "merge_error"`), `conflict_files`, `test_exit_code`,
+  `stderr_tail`, `merged_branches`, `base_sha`.
 - `attempt_merge(project_root, base_ref, branches, test_command=None, *,
-  timeout=300) → MergeResult` — resolves `base_ref` to a SHA, creates a
-  scratch worktree via `git worktree add --detach $(mktemp -d)`, merges
-  each branch sequentially with `git merge --no-ff --no-edit`. On textual
-  conflict returns immediately with `_OUTCOME_TEXTUAL_CONFLICT`. On clean
-  merge, runs `test_command` if provided; outcome is `_OUTCOME_SUITE_FAILED`
-  if the command exits non-zero. `try/finally` always tears down the scratch
-  worktree — leak prevention is load-bearing.
+  timeout=300) → MergeResult` — resolves `base_ref` to a SHA, then answers
+  mergeability with plumbing only: `git merge-tree --write-tree -z
+  --name-only <head> <branch>` per branch, each result fed through
+  `git commit-tree -p <head> -p <branch>` so the next branch merges onto
+  it. Neither command runs a hook and neither writes a ref — the chain's
+  commits are unreachable objects git's own gc collects. **Nothing is
+  checked out unless `test_command` is given**: only then is one scratch
+  worktree created at the final merged commit, in a `try/finally` where
+  leak prevention is load-bearing. Never raises — a git call that fails
+  is an outcome, because most callers print a result rather than handle
+  one.
 
 **Invariants and gotchas**
 
+- **Classification keys on the tree OID, not the exit code.** `merge-tree`
+  exits 1 both for a genuine conflict and for a ref that doesn't exist;
+  only the conflict prints a parseable tree OID first. No OID → the merge
+  could not be evaluated → `merge_error`, whatever the exit code was.
+- **An empty `conflict_files` list is still a conflict.** `git-merge-tree(1)`
+  says so outright — a directory-rename conflict names no files. Never read
+  emptiness as clean; read the outcome.
+- **`-z` is required.** Without it filenames come back quoted per
+  `core.quotePath`. Under `-z` the informational-messages section begins
+  with an extra NUL, so the empty field is what ends the conflicted-path
+  list; everything past it is prose, never a path to hand an operator.
+- **No `--merge-base` is passed.** `merge-tree` consolidates ancestors the
+  way a real merge does; `git-merge-tree(1)` warns that a single supplied
+  base cannot express multiple ones and "may cause merge results to
+  differ".
+- `merge-tree` writes advisories to stderr that no exit status encodes;
+  they are carried into `stderr_tail` rather than discarded.
 - Caller owns the trust of `test_command`: it runs with `shell=True` inside
   the scratch worktree, no env isolation.
 - `_STDERR_TAIL_CHARS = 2000` — cap on captured stderr for `MergeResult`.
 - Teardown errors are printed to stderr but NOT re-raised. A leaked worktree
   is better than masking the actual merge result.
+- **Requires git >= 2.38**, where `merge-tree` learned `--write-tree`.
+  `clu doctor` reports the host's version and flags anything below it.
 
 ### `cross_plan_rules.py`
 
@@ -1968,8 +2000,15 @@ operator (`tick`, `status`, `pause`, `resume`, `retry`, `init`,
   worktree + branch (when fully reachable from origin; warns and
   retains when ahead) AND `git mv plans/<slug>*.md
   plans/archive/<slug>/` (master + sub-plans). Idempotent on the
-  file-move step (skips if already gone). Surfaces `WORKTREE_SETUP_FAILED` if `git mv` fails
-  with the file present.
+  file-move step (skips if already gone). The commit **names the paths
+  it moved** — both ends of every rename — so unrelated staged work in
+  the canonical checkout is never swept into an archive commit. It is
+  all-or-nothing: nothing durable happens until that commit lands, and
+  a failure rolls the staged rename back. On failure it exits
+  `REVIEW_GATE_REFUSED` when a commit hook refused and `GENERIC`
+  otherwise, printing which of `hook_refused | git_error | timeout |
+  residue | internal_error` it was. Retrying after a failure is a real
+  retry, not a false green.
 - `cmd_migrate_archive(args)` — one-shot migration from the pre-#65
   flat `plans/shipped/<file>.md` layout to the nested
   `plans/archive/<slug>/<file>.md` layout. Groups stems via
@@ -2088,15 +2127,37 @@ operator (`tick`, `status`, `pause`, `resume`, `retry`, `init`,
   exit, `--yes`-less preview exit. Direct paths additionally check
   canonical-dirty, merge with FF-first/merge-commit fallback, push
   origin main + branch, and trigger `_spawn_post_action_tick` so
-  `auto_archive_rule` fires immediately. PR paths additionally run
+  `auto_archive_rule` fires immediately. `--approved` is direct-mode
+  only — in `as_pr` mode it exits `INVALID_VALUE`, including when the
+  mode was resolved from `dispatch.ship_mode` rather than typed. PR
+  paths additionally run
   `_gh_preflight` (gh installed + authenticated), `_gh_create_pr`
   (idempotent via `gh pr view` fallback), and stamp
   `state.ship_pending = {"mode": "as_pr", "pr_url", "ts"}`.
-- `_ship_apply_one_direct(project_root, branch, plan_slug)` and
-  `_ship_apply_one_as_pr(project_root, cfg, branch, plan_slug,
-  state_path)` — shared per-plan apply helpers consumed by both
-  single-plan (`--plan`) and batch (`--all-done`) ship paths.
-  Returns `(success: bool, message: str)`.
+- `_ship_apply_one_direct(project_root, branch, plan_slug, *,
+  keep_remote_branches, approved)` and `_ship_apply_one_as_pr(
+  project_root, cfg, branch, plan_slug, state_path)` — shared per-plan
+  apply helpers consumed by both single-plan (`--plan`) and batch
+  (`--all-done`) ship paths. The PR helper returns
+  `(success: bool, message: str)`; the direct helper returns
+  `(rc: ExitCode, message: str)`, because a merge the project's
+  code-review gate refused has to be told apart from a generic
+  failure — a bool cannot carry WHICH failure. On a refusal it
+  classifies BEFORE aborting (the unmerged-index test the classifier
+  reads is exactly what `merge --abort` clears), aborts the
+  half-finished merge, and returns `REVIEW_GATE_REFUSED`; the batch
+  loop stops there instead of attempting the plans behind it.
+- `_arm_review_skip(project_root) → Path | None` /
+  `_disarm_review_skip(marker) → None` — write and remove the review
+  gate's own single-use approval file (`_REVIEW_SKIP_MARKER =
+  "code-review-skip-once"`, in `git rev-parse --absolute-git-dir`,
+  holding the sha HEAD is at). Armed only under `--approved`, and only
+  after the checkout, since the checkout is what moves HEAD and a
+  marker naming any other sha is ignored. The disarm is
+  **unconditional** on every path that returns without a landed merge:
+  the gate recognises the marker without consuming it, so an approval
+  nothing spent never expires and would approve whatever commits next
+  at that sha.
 - Worker-side commands: `cmd_complete`, `cmd_block`, `cmd_spawn`,
   `cmd_heartbeat`, `cmd_task_done`, `cmd_verify`, `cmd_attest`,
   `cmd_activity`, `cmd_quiet_span`. All

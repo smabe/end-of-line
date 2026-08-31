@@ -557,10 +557,12 @@ def main(argv: list[str] | None = None) -> int:
 
     p_validate = sub.add_parser(
         "validate",
-        help="Dry-merge a batch's branches in a scratch worktree and "
-        "optionally run the project's test_command. Mode-agnostic "
-        "validate path; does NOT mutate plan state or files (the "
-        "cross-plan rule owns that). Used by `clu ship --check`.",
+        help="Dry-merge a batch's branches with git plumbing — no commit "
+        "and no hook — and run the project's test_command if one is "
+        "configured, which is also the only case that checks anything "
+        "out. Mode-agnostic validate path; does NOT mutate plan state "
+        "or files (the cross-plan rule owns that). Used by "
+        "`clu ship --check`.",
     )
     _add_validate_args(p_validate)
 
@@ -3066,6 +3068,7 @@ def cmd_doctor(args) -> int:
     _print_zombie_health(cfg)
     _print_demo_sweep_health()
     _print_skill_drift_health()
+    _print_git_health()
     if getattr(args, "worktree", False):
         _print_worktree_health(cfg)
     return ExitCode.OK
@@ -3260,6 +3263,59 @@ def _print_skill_drift_health() -> None:
         print("Installed skills clu can't compare or re-sync:")
         for s, reason in unusable:
             print(f"  {s.name} — {reason}: {s.target}")
+
+
+#: The oldest git that can answer a mergeability question. 2.38 is where
+#: `git merge-tree` learned `--write-tree`, which is the whole basis of the
+#: commit-free check in `dry_merge.attempt_merge`; git-merge-tree(1) as
+#: published for 2.38.0 also documents the other two flags the engine passes,
+#: `-z` and `--name-only`. Release notes are silent about those two, which is
+#: silence about the release notes and not about the options — the floor is
+#: 2.38 and nothing higher.
+_GIT_FLOOR = (2, 38)
+
+_GIT_VERSION_RE = re.compile(r"\bgit version (\d+)\.(\d+)(?:\.(\S+))?")
+
+
+def _print_git_health() -> None:
+    """Report the host's git version and flag anything below `_GIT_FLOOR`.
+
+    Unlike most printers in this chain this one is never quiet: the version
+    is a fact the operator wants confirmed, not a warning that only matters
+    when something is wrong. Below the floor `clu validate` and `clu ship`'s
+    merge check cannot run at all, and the way that surfaces without this
+    line is a wrong merge verdict on someone else's machine.
+
+    Host-wide rather than project-scoped — it takes no `cfg` for the same
+    reason `_print_demo_sweep_health` doesn't. Advisory only: doctor writes
+    nothing and refuses nothing, and neither does this.
+    """
+    floor = ".".join(str(n) for n in _GIT_FLOOR)
+    print("\nGit:")
+    try:
+        r = subprocess.run(["git", "--version"], capture_output=True, text=True)
+    except OSError as exc:
+        print(f"  [warn] could not run `git --version` ({exc}); clu needs git >= {floor}")
+        return
+    if r.returncode != 0:
+        detail = (r.stderr or r.stdout).strip() or f"exited {r.returncode}"
+        print(f"  [warn] `git --version` failed ({detail}); clu needs git >= {floor}")
+        return
+    m = _GIT_VERSION_RE.search(r.stdout)
+    if m is None:
+        raw = r.stdout.strip() or "<no output>"
+        print(f"  [warn] could not read a version out of {raw!r}; clu needs git >= {floor}")
+        return
+    version = m.group(0).removeprefix("git version ")
+    if (int(m.group(1)), int(m.group(2))) < _GIT_FLOOR:
+        print(
+            f"  [warn] {version} is below the {floor} floor — "
+            f"`git merge-tree --write-tree` does not exist, so the dry-merge "
+            f"check behind `clu validate` and `clu ship` cannot answer. "
+            f"Upgrade git."
+        )
+        return
+    print(f"  {version} (meets the {floor} floor the dry-merge check needs)")
 
 
 def _print_zombie_health(cfg: ProjectConfig) -> None:

@@ -10,12 +10,14 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
-from end_of_line import db, dispatch
+from end_of_line import cli, db, dispatch
 from end_of_line import state as st
 from end_of_line.cli import main
 from end_of_line.config import DispatchSpec, ProjectConfig
@@ -423,6 +425,81 @@ class DoctorEffortWarningTestCase(unittest.TestCase):
         self._init_plan("myplan", "")
         _, stdout = self._run_doctor()
         self.assertNotIn("[warn]", stdout)
+
+
+class GitVersionHealthTestCase(_DoctorProjectTestCase):
+    """`clu doctor` reports the git version and flags anything below the floor.
+
+    The mergeability check is `git merge-tree --write-tree`, which does not
+    exist before git 2.38 — below the floor the check cannot answer at all,
+    and the operator finds out as a wrong merge verdict rather than as a
+    diagnosis. The floor is 2.38 and only 2.38: git-merge-tree(1) as
+    published for 2.38.0 documents the other two flags the engine passes.
+    """
+
+    @staticmethod
+    def _fake_git_version(stdout: str, returncode: int = 0):
+        """subprocess.run stand-in that answers `git --version` and nothing else."""
+        real = subprocess.run
+
+        def fake(cmd, *a, **kw):
+            if isinstance(cmd, list) and cmd[:2] == ["git", "--version"]:
+                return subprocess.CompletedProcess(cmd, returncode, stdout, "")
+            return real(cmd, *a, **kw)
+
+        return fake
+
+    def test_doctor_reports_the_git_version(self) -> None:
+        # Through `main`, so the assertion fails if cmd_doctor stops calling
+        # the printer — the chain is the reader of everything it prints.
+        self._write_cfg(path=os.environ["PATH"])
+        rc, stdout, _ = self._run_doctor()
+        self.assertEqual(rc, 0)
+        self.assertIn("Git:", stdout)
+        real = subprocess.run(
+            ["git", "--version"], capture_output=True, text=True
+        ).stdout.split()[2]
+        major_minor = ".".join(real.split(".")[:2])
+        self.assertIn(major_minor, stdout)
+
+    def test_below_floor_version_is_flagged(self) -> None:
+        out = io.StringIO()
+        with patch.object(cli.subprocess, "run", self._fake_git_version("git version 2.30.1\n")):
+            with redirect_stdout(out):
+                cli._print_git_health()
+        printed = out.getvalue()
+        self.assertIn("2.30.1", printed)
+        self.assertIn("2.38", printed)
+        self.assertIn("[warn]", printed)
+
+    def test_floor_version_itself_is_not_flagged(self) -> None:
+        out = io.StringIO()
+        with patch.object(cli.subprocess, "run", self._fake_git_version("git version 2.38.0\n")):
+            with redirect_stdout(out):
+                cli._print_git_health()
+        printed = out.getvalue()
+        self.assertIn("2.38.0", printed)
+        self.assertNotIn("[warn]", printed)
+
+    def test_unparseable_version_is_reported_not_silently_passed(self) -> None:
+        out = io.StringIO()
+        with patch.object(cli.subprocess, "run", self._fake_git_version("who knows\n")):
+            with redirect_stdout(out):
+                cli._print_git_health()
+        printed = out.getvalue()
+        self.assertIn("[warn]", printed)
+        self.assertIn("2.38", printed)
+
+    def test_git_that_will_not_run_is_reported(self) -> None:
+        out = io.StringIO()
+        with patch.object(
+            cli.subprocess, "run", self._fake_git_version("", returncode=127)
+        ):
+            with redirect_stdout(out):
+                cli._print_git_health()
+        printed = out.getvalue()
+        self.assertIn("[warn]", printed)
+        self.assertIn("git --version", printed)
 
 
 HARDENED_COMMAND = (

@@ -12,6 +12,11 @@ discussion belongs in `architecture.md`, not here.
   channel and a different inbound source — neither is shipped.
 - Python 3.11 or newer (uses `datetime.fromisoformat` Z-suffix support,
   `IntEnum`, dataclasses with `kw_only`).
+- **git 2.38 or newer.** The mergeability check behind `clu validate` and
+  `clu ship` is `git merge-tree --write-tree`, which landed in 2.38 —
+  below that the check cannot answer at all. `clu doctor` prints the
+  host's git version and flags anything under the floor, so run it once
+  after install rather than discovering this as a wrong merge verdict.
 - `claude` CLI on `$PATH` for worker dispatch. `which claude` should
   resolve before you call `clu init`. The dispatch command runs from
   launchd's environment, which does not inherit your shell PATH — use
@@ -811,6 +816,100 @@ the wall.
   contract; anything project-specific (simulators, builders) is the
   operator's addition, with its own sandbox implications unverified.
 
+## Shipping into a gated repo — `clu ship --approved`
+
+If your machine runs a commit hook that gates code review — a
+`pre-commit` / `pre-merge-commit` that refuses commits it hasn't
+reviewed — then `clu ship --direct` will be refused at the merge into
+main, because a `--no-ff` merge creates a commit and the hook sees it.
+Nothing is wrong with the branch, the plan or the checkout; the gate is
+asking a person.
+
+### What a refusal looks like
+
+```
+$ clu ship --project . --plan my-plan --direct --yes
+error: git merge 'clu/my-plan' → main was refused by this repo's
+pre-merge-commit hook — a code-review gate, not a merge conflict. The
+half-finished merge has been aborted; main and 'clu/my-plan' are both
+untouched, so nothing was lost and nothing needs resolving.
+the hook said:
+  BLOCKED: ...
+to let this merge through, either record a code review in this worktree,
+or — if you approve skipping review here — arm the gate's own single-use
+marker at main's current tip:
+  gitdir=$(git -C /path/to/repo rev-parse --absolute-git-dir); ...
+  then re-run `clu ship --plan my-plan --direct --yes`.
+... To have clu arm that same marker for you instead, at the same sha and
+for this one merge, re-run `clu ship --plan my-plan --direct --yes
+--approved`.
+$ echo $?
+12
+```
+
+Exit 12 is `REVIEW_GATE_REFUSED` — distinct from a generic failure, so a
+script can tell "go review this" from "something broke". Three things
+are already true by the time you see it:
+
+- The half-finished merge has been aborted. `MERGE_HEAD` is gone and the
+  canonical checkout is clean, so the next ship of an *unrelated* plan
+  isn't blocked by leftovers.
+- The message names the remedy, including the exact command to re-run.
+- In a `--all-done` batch, the run **stops** rather than attempting the
+  plans behind it. The gate refuses the operator, not the plan; reporting
+  the rest as failures would bury the one thing to fix.
+
+### Approving one merge in advance
+
+```
+clu ship --project . --plan my-plan --direct --yes --approved
+```
+
+`--approved` is you saying yes before the gate asks. clu writes the
+gate's **own** documented approval file — `<gitdir>/code-review-skip-once`
+holding the sha HEAD is at — and then merges. It adds no `--no-verify`
+and no hook-skipping switch to any git invocation: it performs the same
+action you would perform by hand, at the moment you asked for it.
+
+Four things are worth knowing before you use it:
+
+- **You are approving, not disabling.** The flag is typed per ship. It is
+  never inferred from config and never sticks to a later run.
+- **The marker is armed after the checkout.** `clu ship` checks out main
+  first, and the checkout is what moves HEAD; a marker naming any other
+  sha is ignored in silence. Arming it by hand — the route the refusal
+  message spells out — therefore means arming it at *main's* tip, not at
+  the tip of whatever branch you happen to be standing on.
+- **clu removes the marker again, unconditionally.** An FF-only merge
+  moves HEAD without creating a commit, so no post-commit hook fires to
+  retire the marker — clu's own cleanup is the only thing that removes
+  it. Left behind, an unspent approval never expires and would approve
+  whatever commits next at that sha.
+- **A batch arms one approval per plan**, each at that plan's own sha. So
+  `clu ship --all-done --yes --approved` authorises N merges, not one.
+  Preview it first (drop `--yes`) — the preview names every plan and
+  prints a `review: SKIPPED` line.
+
+A gate refuses for more than one reason and the marker only opens some of
+them. If the merge is refused *anyway* after `--approved`, the message
+says the approval was written at the right sha and that this is a
+different refusal — it does not send you back to `--approved`, because
+re-running it would do the same thing again. Read the hook's own words in
+that message.
+
+Direct mode only. In `as_pr` mode the merge happens server-side on
+GitHub where no local hook runs, so there is nothing to approve;
+`--approved` is refused with exit 8 (`INVALID_VALUE`), including when the
+mode came from `dispatch.ship_mode` rather than a typed `--as-pr`.
+
+**Auto-archive has no equivalent and deliberately so.** It runs from
+cron with no operator present to approve in that moment. Two things keep
+it safe instead. Its commit names only the plan files it moved, so it is
+the smallest commit it can be and carries no source — if your gate
+exempts plan documents, as some do, it passes without anything being
+approved. And if your gate refuses it anyway, the archive rolls back and
+tells you, rather than leaving a half-archived plan behind.
+
 ## Type-check gate — basedpyright (this repo)
 
 Since #89 drained the repo to zero basedpyright errors, the type check
@@ -1109,10 +1208,16 @@ clu ship --project P --plan X            # preview only
 clu ship --project P --plan X --check    # validate only, no destructive steps
 clu ship --project P --plan X --yes      # apply (mode from .orchestrator.json)
 clu ship --project P --all-done --yes    # ship every DONE plan with an unmerged branch
+clu ship --project P --plan X --direct --yes --approved   # gated repo: approve this one merge
 ```
 
 Mode comes from `dispatch.ship_mode` in `.orchestrator.json` (default
 `"direct"`); `--direct` and `--as-pr` flags override per invocation.
+
+If a commit hook in your repo gates code review, a direct ship will be
+refused at the merge and exits `12` (`REVIEW_GATE_REFUSED`) with the
+remedy — see "Shipping into a gated repo — `clu ship --approved`" above
+for what that looks like and how `--approved` lands it.
 
 | Mode | What happens on `--yes` |
 |---|---|
@@ -1125,8 +1230,8 @@ contains the exact copy-paste command.
 
 ### Configuring `test_command`
 
-Add `test_command` to `.orchestrator.json` to run the suite inside the
-scratch worktree after a successful textual merge:
+Add `test_command` to `.orchestrator.json` to run the suite against the
+merged tree after a clean textual merge:
 
 ```json
 {
@@ -1135,14 +1240,23 @@ scratch worktree after a successful textual merge:
 }
 ```
 
-`test_command` is run with `shell=True` inside the scratch worktree. It
-inherits the subprocess environment — no venv activation, no PATH
-manipulation. The operator owns the trust: whatever is in `test_command`
-runs as the clu process user. Keep it to a single test-runner invocation.
+**Setting `test_command` is what makes the check check anything out.**
+Mergeability itself is answered with git plumbing (`merge-tree
+--write-tree` chained through `commit-tree`) that touches no working
+tree, creates no commit and fires no hook. A scratch worktree is
+materialised only when there is a suite to run in it — at the final
+merged commit, torn down in a `try/finally`.
 
-Absent or `null` → textual-merge-only mode (still catches the literal
-conflict class from the canonical 2026-05-18 incident). `--no-suite`
-overrides it to textual-only even when `test_command` is set.
+When it is set, `test_command` runs with `shell=True` in that scratch
+worktree. It inherits the subprocess environment — no venv activation,
+no PATH manipulation. The operator owns the trust: whatever is in
+`test_command` runs as the clu process user. Keep it to a single
+test-runner invocation.
+
+Absent or `null` → textual-merge-only mode, and no worktree at all
+(still catches the literal conflict class from the canonical 2026-05-18
+incident). `--no-suite` overrides it to textual-only even when
+`test_command` is set.
 
 ### Worker Bash timeout ceiling (`dispatch.bash_max_timeout_ms`)
 
@@ -2563,14 +2677,14 @@ and the next `phase_started` for the same phase starts fresh from zero.
 | `clu blockers list --project P --plan S` | Read-only: list open blockers (id, phase, asked-at, question, numbered options) |
 | `clu blockers show --project P --plan S <id>` | Read-only: full payload for one blocker (question, options, context, answer if set) + related events |
 | `clu logs --project P --plan S [--follow]` | Tail the active worker's log (falls back to the newest log if idle) |
-| `clu doctor --project P` | Smoke-test what a worker subprocess sees (PATH + resolved binary locations). No state writes |
+| `clu doctor --project P` | Smoke-test what a worker subprocess sees (PATH + resolved binary locations) and report host health, including the git version and whether it meets the 2.38 floor the dry-merge check needs. No state writes |
 | `clu worktree gc [--project P] [--confirm] [--delete-branch] [--include-archived]` | List or remove worktrees of done/halted plans (see "Per-plan worktrees") |
 | `clu worktree attach --project P --plan S [PATH] [--branch B] [--base-ref REF]` | Retrofit a worktree onto a plan init'd without one |
 | `clu worktree reattach --project P --plan S` | Re-create the worktree dir from the path/branch already in `state.worktree` (recovery for an externally-removed dir) |
-| `clu validate --project P [--batch B \| --branches a,b,c] [--no-suite] [--base-ref REF]` | Dry-merge a batch's branches in a scratch worktree and run `test_command` if configured. Mode-agnostic validate path; does NOT mutate plan state or file follow-ups. Exit 0 = clean; exit 1 = dirty |
+| `clu validate --project P [--batch B \| --branches a,b,c] [--no-suite] [--base-ref REF]` | Dry-merge a batch's branches with git plumbing — no commit, no hook, and no worktree unless `test_command` is configured, in which case the suite runs against the merged tree. Mode-agnostic validate path; does NOT mutate plan state or file follow-ups. Exit 0 = clean; exit 1 = dirty (a real conflict, a failed suite, or a merge that could not be evaluated at all) |
 | `clu integrate ...` | **DEPRECATED** alias for `clu validate`. Prints a stderr warning; same args. New scripts should call `clu validate` directly. |
-| `clu ship --project P --plan X [--direct \| --as-pr] [--check] [--yes]` | Single-plan post-worker integration. Validate → merge to main (or open PR) → push → trigger archive. Mode defaults from `dispatch.ship_mode` in `.orchestrator.json`. Without `--yes`, prints preview and exits OK. |
-| `clu ship --project P --all-done [--direct \| --as-pr] [--check] [--yes]` | Batch post-worker integration — ships every DONE plan with an unmerged branch behind one `--yes`. Per-plan failures logged; batch continues. |
+| `clu ship --project P --plan X [--direct \| --as-pr] [--check] [--yes] [--approved]` | Single-plan post-worker integration. Validate → merge to main (or open PR) → push → trigger archive. Mode defaults from `dispatch.ship_mode` in `.orchestrator.json`. Without `--yes`, prints preview and exits OK. `--approved` arms this repo's code-review gate for that one merge (direct mode only; exit 8 in PR mode). A gate refusal exits 12 and aborts the half-finished merge. |
+| `clu ship --project P --all-done [--direct \| --as-pr] [--check] [--yes] [--approved]` | Batch post-worker integration — ships every DONE plan with an unmerged branch behind one `--yes`. Per-plan failures logged; batch continues — except a code-review-gate refusal, which stops the batch, since every plan behind it would be refused for the same reason. `--approved` arms one approval per plan, at each plan's own sha. |
 
 The full CLI surface — including worker-side commands like `complete`,
 `block`, `spawn`, `heartbeat`, `task-done` — lives under the `cli`

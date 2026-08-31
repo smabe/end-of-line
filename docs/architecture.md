@@ -592,6 +592,28 @@ the **same non-null `batch_id`** are:
 
 Eligible set is computed per `batch_id`; multiple batches may co-exist.
 
+### How the check answers
+
+`dry_merge.attempt_merge` answers "would these branches merge?" with git
+plumbing and nothing else: `git merge-tree --write-tree` per branch, each
+result piped through `git commit-tree` so the next branch merges onto the
+last. Neither command runs a hook, and the commits the chain produces are
+unreferenced — reachable from nothing, collected by git's own gc.
+
+**Nothing is checked out unless there is a suite to run in it.** A scratch
+worktree is created only when `test_command` is configured, at the final
+merged commit, and torn down in a `try/finally`.
+
+This is not an optimisation. The check used to run a real `git merge
+--no-ff`, which creates a merge commit, which fires `pre-merge-commit`. In
+any repo with a commit gate the hook refused, the merge exited non-zero,
+and the gate reported `textual_conflict` with an empty conflict-file list —
+then dispatched a worker to resolve conflicts that did not exist. A
+mergeability check that can be refused is not a mergeability check.
+
+Requires git >= 2.38, where `merge-tree` learned `--write-tree`. `clu
+doctor` reports the host's version and flags anything below the floor.
+
 ### Idempotency
 
 The rule skips a batch whose sorted-HEAD-SHA key matches `gate_result.sha_key`
@@ -612,6 +634,20 @@ fires (bypasses quiet hours — this is a hard stop). A follow-up plan pair
 is **written to disk** (`plans/merge-resolve-<batch>-<YYYYMMDDhhmm>.md` +
 `-fix.md`) but **not queued** — the operator runs `clu queue add
 merge-resolve-...` manually after reviewing the conflict report.
+
+### On `merge_error` — the merge could not be evaluated
+
+A fourth outcome, distinct from the two dirty ones. It means the check
+never got an answer at all: a branch that does not resolve, unrelated
+histories, a checkout the repo refused. `gate_result` is stamped like any
+other outcome, so the operator hears about it once rather than every tick,
+and a `KIND_GATE_DIRTY` notification carries the body from
+`notify.render_gate_error`.
+
+**No follow-up plan is written.** There is no conflict, so there is
+nothing a merge-resolve plan could describe and nobody to dispatch — which
+is exactly the wasted worker the old `textual_conflict`-for-everything
+classification kept producing.
 
 ### `clu validate` — operator override
 
@@ -639,8 +675,8 @@ alias that delegates here.
 
 operator (on demand):
   clu validate --project P [--batch B | --branches a,b]
-  clu ship     --project P --plan X [--direct | --as-pr] [--check] [--yes]
-  clu ship     --project P --all-done [--direct | --as-pr] [--yes]
+  clu ship     --project P --plan X [--direct | --as-pr] [--check] [--yes] [--approved]
+  clu ship     --project P --all-done [--direct | --as-pr] [--yes] [--approved]
 ```
 
 ### `clu ship` — post-worker integration
@@ -666,6 +702,24 @@ both shapes often enough that picking one upfront wastes either
 linear history or merged-status detection. The fallback is
 two extra git invocations per ship — cheap insurance against
 operator-surprise commits on main.
+
+**`--approved` — landing a merge in a gated repo.** A project whose
+commit hooks include a code-review gate will refuse the `--no-ff`
+merge-commit, and the refusal is reported as `REVIEW_GATE_REFUSED`
+with the remedy rather than as a generic failure; the half-finished
+merge is aborted, and a batch stops rather than attempting the plans
+behind it, since the gate refuses the operator and not the plan.
+`--approved` is how the operator says yes in advance: clu writes the
+gate's **own** documented single-use approval file at main's tip, after
+the checkout that moves HEAD, and removes it again on every path that
+returns without a landed merge — an approval nothing spent does not
+expire on its own, and would otherwise approve whatever commits next
+at that sha. Direct mode only; in `as_pr` mode the merge happens
+server-side where no local hook runs, so `--approved` is refused with
+`INVALID_VALUE` (including when the mode came from
+`dispatch.ship_mode` rather than a flag). This adds no
+`--no-verify`-style bypass anywhere: approving stays an operator
+action clu performs on request.
 
 **Why preview-then-confirm via `--yes`?** Destructive multi-step:
 local merge → push origin main → push branch → tick. Without
@@ -699,6 +753,42 @@ caller's responsibility. Plans without a worktree record, or whose
 branch is not yet an ancestor of `origin/main`, are skipped silently.
 
 Disabled per-project via `.orchestrator.json:auto_archive: false`.
+
+### When the archive fails
+
+The archive ends in a git commit, and a commit can be refused. Two
+properties keep that from stranding a plan.
+
+**The commit names the paths it moved** — both ends of every rename, as
+a pathspec. Without one it committed the whole index, so any unrelated
+staged work in the canonical checkout got swept into an archive commit;
+and since the operator's review gate exempts `plans/` but not code, it
+was precisely that swept file that turned an archive commit into a
+refusal. The pathspec is the root-cause fix, not tidiness.
+
+**Nothing durable happens until that commit lands.** The state write,
+the events archival — documented as unresumable — and the registry
+unregister all run after it. A failure rolls the staged rename back, so
+the plan is left exactly as it was: still registered, its history still
+in the hot table, its files still in `plan_dir`. What is *not* restored
+is the worktree and its branch, torn down before the commit is
+attempted; the notification says so plainly, and nothing is lost because
+the branch was merged before archiving began.
+
+The failure is reported, not swallowed: an `archive_failed` event with
+its `reason` (`hook_refused | git_error | timeout | residue |
+internal_error`) plus one `KIND_PLAN_ARCHIVE_FAILED` notification
+carrying the remedy. It fires **once** — the rule stamps an
+`archive_failure` field on the plan and skips it afterwards, because a
+rolled-back archive is eligible again on the very next tick and would
+otherwise ping every minute. Recovery is an operator-run `clu archive`,
+which is a real retry rather than the false green it used to be, and
+which clears the field on success.
+
+Auto-archive gets no `--approved` equivalent. It runs from cron with no
+operator present to approve in that moment, which is the same boundary
+the ship pre-approval protects; safety comes from the pathspec plus
+rollback instead.
 
 ## Auto-repair worker — deleted
 
