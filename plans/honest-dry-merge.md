@@ -20,7 +20,7 @@
 - If it fails: STOP. Shipping refusal detection without the abort makes the wedge worse, because the pre-approval in p4 makes the refusal path routine.
 - Shard: `plans/honest-dry-merge-p3.md`
 
-**Phase p4 — the archive commit stops sweeping the index, and its failure stops being silent** *(safety gate)*
+**Phase p4 — the archive commit stops sweeping the index, and its failure stops being silent** *(safety gate)* — **SHIPPED**
 - Enters when: p3 committed. Runs BEFORE the pre-approval, not after: p5 is what would otherwise make an archive wedge reachable by design.
 - Done signal: the archive commit names the paths it moved; nothing durable happens until it lands; a failure rolls the staged rename back and reaches the operator as a notification rather than a line of cron stderr.
 - If it fails: STOP. Shipping p5 while a failed archive can still strand a plan and wedge the canonical checkout is the ordering this gate exists to prevent.
@@ -127,15 +127,24 @@ Downstream sweep at p3 — p4 2 items corrected · p5 4 items extended · p6 cle
 - **p5 already contained the warning that would have prevented p3's one review finding**, and p3's worker never saw it: p5's failure-modes list records that the gate's own shell recipe breaks on a repository path containing a space. p3 quoted that recipe into the operator-facing message and shipped it unquoted; `/code-review` caught it independently and it is now `shlex.quote`'d. p5 is told the fix is already in the tree and to leave it intact, since p5 edits that same message.
 - **p5 gained three carry-ins from p3's measurements**: reuse `_hooks_dir` rather than re-deriving the git dir for the marker; "unset locally" does NOT mean ungated, because a machine-wide gate lives in the global config; and classification must stay BEFORE the abort, since `merge --abort` clears the very unmerged-index signal the classifier reads.
 
-NEXT is **p4**. Read `plans/honest-dry-merge-p4.md` FIRST.
+**p4 SHIPPED** 2026-08-30 — see below for the commit id. `Ran 2541 tests` / `OK`. The archive commit now names the paths it moved, nothing durable happens until it lands, a failure rolls the staged rename back, and the operator hears about it once instead of never.
 
-Binding decisions for p4, pulled inline so a compaction that drops the shard still leaves them visible:
-- The pathspec on the archive commit is the ROOT-CAUSE fix, not tidiness. The commit carries no pathspec today, so it sweeps any unrelated staged work in the canonical checkout into an archive commit — and it is precisely that swept code file which turns an archive commit into a gate refusal, since the operator's gate deliberately exempts `plans/`.
-- Split at the durability seam: every durable step moves AFTER the commit that can fail. Today the state write and the events archival — the latter documented as unresumable — both happen before it.
-- Roll the staged rename back on failure, making the archive all-or-nothing. There is no rollback anywhere in the package today and no `git reset` at all.
-- Clearing the worktree record is what kills every retry path, so no retry design may depend on that field surviving.
-- A failed archive must not re-notify every tick: record the failure on the plan and gate the rule on it.
-- p4 runs BEFORE p5 deliberately — p5's pre-approval is what would otherwise make an archive wedge reachable by design, since a `--approved` ship spawns the tick that runs the archive and the gate's marker is already spent by then.
+**Spec check at p4** — tasks 3/3 evidenced · 1 sanctioned rename (`archive_failure` field, reason recorded), several private helpers shipped beyond the Produces line, all required by the described work · none uncovered · +1 file re-evidenced after the review fix (`tests/test_auto_archive_rule.py`), scope revalidated
+
+Downstream sweep at p4 — p5 clean · p6 1 item extended · code: **p4 obsoleted nothing but CORRECTED a false instruction it inherited.** This shard and the master both claimed `tests/test_worktree_cleanup.py:275-277` encoded a false green; verified against `HEAD`, that test re-runs archive after a SUCCESSFUL first archive, where `rc 0` is the honest answer. The real false green — a re-run after a FAILED archive — was exercised by no test at all. The correct assertion was strengthened rather than broken, the real case landed as its own test, and the master's Background finding is struck through and corrected in place · no upstream document declared, so no re-read is owed
+
+- **p6** gained p4's exact shipped names, including the one that is easy to get wrong: the plan-state field is `archive_failure`, while the event type is `archive_failed`. They differ deliberately — the event already owns that literal, and a head field sharing it would read as the same thing in a state dump.
+- **p5 is clean** and needs nothing from p4, which is the ordering working as designed: p4 exists so that p5's pre-approval cannot make an archive wedge reachable.
+
+NEXT is **p5**. Read `plans/honest-dry-merge-p5.md` FIRST.
+
+Binding decisions for p5, pulled inline so a compaction that drops the shard still leaves them visible:
+- `clu` performs the operator's documented approval action; it does NOT bypass the gate. The escape hatch is the gate's own file — `<gitdir>/code-review-skip-once` holding the current HEAD sha. No hook-skipping switch is added to any `git` invocation.
+- Arm the marker AFTER the `checkout main`, because that moves HEAD and a marker written before it names the wrong sha and is silently ignored. Disarm on every path that returns without a landed merge, including p3's refusal path.
+- `--approved` is typed on every ship and is never inferred from configuration or a previous run. The operator was shown a standing project-level pre-approval as the alternative and did not take it.
+- Reuse p3's `_hooks_dir(project_root) -> Path | None` for the git dir rather than re-deriving it, and never assume it equals `project_root / ".git"` — false in a linked worktree.
+- Preserve p3's ordering: classify BEFORE aborting, since `merge --abort` clears the unmerged-index signal the classifier reads.
+- "Unset locally" does not mean ungated — a machine-wide gate lives in the global config. Measured at p3.
 
 ## Goal
 
@@ -220,7 +229,7 @@ Binding decisions for p4, pulled inline so a compaction that drops the shard sti
 - **A failed archive strands the plan silently and forever.** `_persist_worktree_cleanup` writes `worktree = None`, and `auto_archive_rule` skips any plan with no worktree record (`cross_plan_rules.py:562-563`) — so there is no retry, no second notification, and the only trace is a `log.warning` on cron stderr (`:569-576`). The staged rename then trips the ship paths' dirty-checkout guards (`cli.py:5673-5687`, `:5842-5856`) for every unrelated plan.
 - **There is no rollback of a staged `git mv` anywhere in the package**, and no `git reset` at all.
 - **A manual `clu archive` re-run after a failure is a false green:** the files were already moved, so `sources` is empty, `plan_moved` stays False, the commit block is skipped, and it prints "no worktree to clean" and returns `ExitCode.OK` while the rename is still staged.
-- **`tests/test_worktree_cleanup.py:275-277` asserts that second run returns 0** — the accidental idempotence is encoded as expected behaviour, which is why none of this surfaced. No test in the suite has ever failed an archive commit.
+- ~~**`tests/test_worktree_cleanup.py:275-277` asserts that second run returns 0** — the accidental idempotence is encoded as expected behaviour.~~ **FALSE, corrected at p4.** That test re-runs archive after a first archive that SUCCEEDED (it asserts `rc1 == 0` first), so the rename is committed, nothing is staged, and `rc 0` is the honest answer. The false green lives in a re-run after a **FAILED** archive, which no test exercised at all — p4 added it as `test_archive_rerun_over_an_uncommitted_rename_is_not_ok`. The surviving half of this finding is the part that mattered: no test in the suite had ever failed an archive commit.
 - **A `--approved` ship spawns the tick that runs the archive.** `_spawn_post_action_tick` fires on ship success (`cli.py:5736`, default `tick_on_action: True`), and the gate's marker is deleted by a `post-commit` hook on any commit that moves HEAD — so the approval the ship consumed is gone before the archive commits. Without the pathspec fix this makes an archive failure the guaranteed next step after every gated unattended ship, which is why p4 runs before p5.
 - **`merge-tree` writes advisory text to stderr that the exit status does not encode** — informational conflict messages go to stdout, `hint:`-style advisories to stderr. Discarding stderr therefore loses signal no return value carries, which is the grounded reason p2 keeps it. A stronger claim appeared in an earlier draft — that exceeding `merge.renameLimit` silently changes the merge verdict — and it is **UNVERIFIED**: `git help git-config` documents the knob and its 7000 default but says nothing about the exceedance behaviour, and the original probe was not reproducible. It is carried in p2's Failure modes as an open question and **nothing in the design depends on it**.
 - **The five failure-print blocks are verified byte-identical in two pairs and have already drifted.** `cli.py:5697-5709` ≡ `:6094-6106`; `cli.py:5885-5896` ≡ `:6219-6230`; `cmd_validate` at `:5577-5585` is a close third variant. The two batch copies silently omit `test_exit_code` and `stderr_tail`.

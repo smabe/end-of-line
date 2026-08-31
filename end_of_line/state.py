@@ -287,6 +287,15 @@ EVENT_PHASE_WORKER_DEAD_REPORTED = "phase_worker_dead_reported"
 # per-invocation --skip-verify flag. (#61)
 EVENT_VERIFY_POLICY_SKIPPED = "verify_policy_skipped"
 
+# `auto_archive_rule` tried to archive a merged, DONE plan and the archive
+# commit did not land — a project commit hook refused it, or git failed. The
+# archive is all-or-nothing, so this records a plan left exactly as it was:
+# still registered, history still live, plan files still in `plans/`. Deduped
+# via the head field `archive_failure` so a plan that is eligible again on the
+# very next tick does not re-notify every minute.
+# Fields: branch, reason (an `ARCHIVE_FAILED_*` classification), detail.
+EVENT_ARCHIVE_FAILED = "archive_failed"
+
 # Attestation kind constants — keys inside current_claim.attestations.
 ATTESTATION_VERIFY = "verify"
 ATTESTATION_SIMPLIFY = "simplify"

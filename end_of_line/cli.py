@@ -33,6 +33,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
 from typing import Any
@@ -6464,19 +6465,216 @@ def _cmd_ship_as_pr_all_done(args) -> int:
     return ExitCode.OK
 
 
+# Why an archive did not happen. The classification is what decides the exit
+# code and the wording, so it is a constant rather than a string literal at
+# each site — the same reason `EVENT_*` exists.
+ARCHIVE_FAILED_HOOK = "hook_refused"
+ARCHIVE_FAILED_GIT = "git_error"
+ARCHIVE_FAILED_TIMEOUT = "timeout"
+# Nothing left in `plans/` to move, but a rename into the archive directory is
+# already staged: an earlier archive moved the files and never committed them.
+ARCHIVE_FAILED_RESIDUE = "residue"
+# Something other than git said no — a filesystem error, a store error. The
+# supervisor rule reports it through the same surface rather than letting one
+# plan's failure end the tick for every other plan in the project.
+ARCHIVE_FAILED_INTERNAL = "internal_error"
+
+
+@dataclass(frozen=True)
+class ArchiveFailure:
+    """Why an archive did not happen, and what git said about it.
+
+    An archive that fails rolls its staged rename back and writes nothing
+    durable, so this is never a description of a half-finished archive: the
+    plan is still registered, its history is still live, and its files are
+    still in `plans/`. It is NOT a report of an untouched repository — STAGE
+    tears the worktree down before COMMIT can fail, and that teardown is not
+    undone. Nothing is lost by it (the branch was merged into origin/main,
+    which is what made the plan archivable), but do not describe it as
+    nothing having happened. `kind` is one
+    of the `ARCHIVE_FAILED_*` constants; `stderr` is the git output as
+    received, verbatim, because the gate's own refusal carries the remedy and
+    paraphrasing it here would drift from what the hook actually honours.
+    """
+
+    kind: str
+    stderr: str
+
+
+def _commit_was_hook_refused(project_root: Path) -> bool:
+    """Did a commit hook refuse the `git commit` that just failed?
+
+    The archive sibling of `_merge_was_hook_refused`, and deliberately a
+    sibling rather than a generalisation: that function's second conjunct is
+    "the index holds no unmerged entries", which is meaningful only for a
+    merge, and the hook it looks for is `pre-merge-commit`, which git does not
+    run for an ordinary commit. Same structure, different conjuncts:
+
+    1. (caller) the commit failed;
+    2. something is actually staged — this is what separates a refusal from
+       "nothing to commit", which git also reports as a plain non-zero exit;
+    3. an executable `pre-commit` or `commit-msg` is installed for the repo
+       UNDER CHECK. Without this, every commit failure in an unhooked repo
+       would be blamed on a gate that is not there.
+    """
+    staged = subprocess.run(
+        ["git", "-C", str(project_root), "diff", "--cached", "--quiet"],
+        capture_output=True,
+        text=True,
+    )
+    if staged.returncode == 0:
+        return False
+    hooks = _hooks_dir(project_root)
+    if hooks is None:
+        return False
+    # githooks(5): "Hooks that don't have the executable bit set are ignored."
+    return any(
+        (hooks / name).is_file() and os.access(hooks / name, os.X_OK)
+        for name in ("pre-commit", "commit-msg")
+    )
+
+
+def _archive_residue(project_root: Path, archive_dir: Path) -> ArchiveFailure | None:
+    """A staged-but-uncommitted rename into `archive_dir`, if one is sitting there.
+
+    Read only when there is nothing left in `plans/` to move. That pairing is
+    the whole signal: an archive that moved the files and never committed them
+    leaves the plan looking finished to a re-run while the repository still
+    holds the rename, and reporting success there is how a half-archived plan
+    stays invisible.
+    """
+    try:
+        rel = archive_dir.relative_to(project_root)
+    except ValueError:
+        return None
+    r = subprocess.run(
+        ["git", "-C", str(project_root), "diff", "--cached", "--name-only", "--", str(rel)],
+        capture_output=True,
+        text=True,
+    )
+    if r.returncode != 0 or not r.stdout.strip():
+        return None
+    return ArchiveFailure(ARCHIVE_FAILED_RESIDUE, r.stdout.strip())
+
+
+def _commit_archive_move(
+    project_root: Path,
+    plan: str,
+    sources: list[Path],
+    archive_dir: Path,
+    *,
+    auto: bool,
+) -> ArchiveFailure | None:
+    """Commit the staged rename — and ONLY the staged rename.
+
+    The pathspec carries both ends of every rename: the destination so the new
+    file lands, the source so its deletion lands with it. Without it `git
+    commit` takes the whole index, so any unrelated staged work in the
+    canonical checkout is swept into a commit describing an archive. That is
+    also what turns an archive into a review-gate refusal: a plans-only commit
+    is prose a gate exempts, and one swept code file is not.
+    """
+    msg = (
+        f"chore: auto-archive {plan} (post-merge cleanup)"
+        if auto
+        else f"chore: archive {plan}"
+    )
+    pathspec = [str(s.relative_to(project_root)) for s in sources] + [
+        str((archive_dir / s.name).relative_to(project_root)) for s in sources
+    ]
+    try:
+        subprocess.run(
+            ["git", "-C", str(project_root), "commit", "-m", msg, "--", *pathspec],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or "").strip() or (exc.stdout or "").strip()
+        kind = ARCHIVE_FAILED_HOOK if _commit_was_hook_refused(project_root) else ARCHIVE_FAILED_GIT
+        return ArchiveFailure(kind, detail)
+    except subprocess.TimeoutExpired:
+        return ArchiveFailure(ARCHIVE_FAILED_TIMEOUT, "git commit timed out after 30s")
+    return None
+
+
+def _rollback_archive_move(
+    project_root: Path,
+    sources: list[Path],
+    archive_dir: Path,
+    created_dirs: list[Path],
+) -> None:
+    """Put `plans/` back exactly as the archive found it — worktree AND index.
+
+    A reverse `git mv` is what restores both at once: undoing the move on disk
+    without unstaging it leaves a different, quieter mess for the ship paths'
+    dirty-checkout guards to trip over. Best-effort, because a rollback that
+    raises would replace a reported failure with an unreported one.
+    """
+    if sources:
+        dest_dir = sources[0].parent
+        r = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(project_root),
+                "mv",
+                *[str(archive_dir / s.name) for s in sources],
+                str(dest_dir),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if r.returncode != 0:
+            print(
+                f"warning: could not roll the archive rename back: {r.stderr.strip()}",
+                file=sys.stderr,
+            )
+            return
+    # Only directories this attempt created, and only while empty: `archive/`
+    # normally holds every previously shipped plan.
+    for d in reversed(created_dirs):
+        try:
+            d.rmdir()
+        except OSError:
+            pass
+
+
 def _perform_archive(
     cfg: ProjectConfig,
     plan: str,
     *,
     unregister: bool = False,
-) -> tuple[dict | None, dict | None, bool]:
-    """Shared archive engine. Returns (before, after, plan_moved).
+) -> tuple[dict | None, dict | None, bool, ArchiveFailure | None]:
+    """Shared archive engine. Returns (before, after, plan_moved, failure).
 
     Cleans up the worktree, moves the plan file to
-    ``plans/archive/<slug>/``, and optionally prunes the registry entry.
-    Raises CalledProcessError or TimeoutExpired on git mv failure (state
-    is still saved; caller decides how to surface the error). Does not
-    check STATUS_RUNNING.
+    ``plans/archive/<slug>/``, commits that rename and only that rename, and
+    optionally prunes the registry entry. Does not check STATUS_RUNNING.
+
+    Three steps, split at the durability seam. STAGE tears the worktree down
+    and stages the rename. COMMIT records it, and is the only step that can
+    fail on a repository the operator controls. FINALIZE — the state write,
+    the events archival, the registry prune — runs ONLY after that commit
+    lands, because every one of those is one-way: `op_archive_events` moves a
+    plan's history somewhere no retry reads it, and clearing `worktree` is the
+    field `auto_archive_rule` gates on, so a plan that lost both while its
+    commit was being refused is archived nowhere and retried by nobody.
+
+    A failed COMMIT rolls the staged rename back and returns an
+    `ArchiveFailure` instead of raising: with nothing durable having run, the
+    plan is retryable by re-running the same command. `plan_moved` is False on
+    every failure.
+
+    What rollback does NOT undo is STAGE's worktree teardown. By the time the
+    commit is attempted, `_maybe_cleanup_worktree` has already removed the
+    worktree, the local branch and — unless `keep_remote_branches` — the
+    remote one, and the state snapshot recording them is not persisted, so the
+    plan keeps a `worktree` record naming three things that are gone. That is
+    deliberate on both halves: the branch was merged into origin/main before
+    the plan became archivable, so nothing is lost, and the surviving record
+    is what keeps the plan visible to a retry rather than stranding it.
 
     Every git invocation here runs against a SNAPSHOT, outside any
     transaction; the one write window at the end holds no subprocess. The
@@ -6485,11 +6683,11 @@ def _perform_archive(
     it across them would stall the fleet on an archive of one finished plan.
     """
     state_path = cfg.state_path(plan)
-    plan_moved = False
-    _git_mv_exc: Exception | None = None
+    # --- STAGE -------------------------------------------------------------
     # Read once. `_maybe_cleanup_worktree` mutates this snapshot (events +
     # `worktree`) exactly as it always did; what changed is that the snapshot
-    # is not a live transaction, so the git it shells out to holds no lock.
+    # is not a live transaction, so the git it shells out to holds no lock —
+    # and that the mutation is not written until the commit has landed.
     data = plan_store.snapshot(*st.key_for(state_path))
     recorded_events = len(data["events"])
     before = st.get_worktree(data)
@@ -6506,8 +6704,12 @@ def _perform_archive(
     if plan_md.exists():
         sources.append(plan_md)
     sources.extend(sorted(plan_dir.glob(f"{plan}-*.md")))
+    archive_dir = plan_dir / "archive" / plan
+    failure: ArchiveFailure | None = None
+    moved: list[Path] = []
+    created_dirs: list[Path] = []
     if sources:
-        archive_dir = plan_dir / "archive" / plan
+        created_dirs = [d for d in (plan_dir / "archive", archive_dir) if not d.exists()]
         archive_dir.mkdir(parents=True, exist_ok=True)
         try:
             subprocess.run(
@@ -6518,17 +6720,38 @@ def _perform_archive(
                 cwd=str(cfg.project_root),
                 timeout=30,
             )
-            plan_moved = True
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-            _git_mv_exc = exc
-    # Now the write: the cleanup's events, the cleared worktree, and the
-    # clu-ship lifecycle markers that must not haunt an archived plan
-    # (clu-ship.md phase 7). One transaction, no subprocess inside it.
+            moved = sources
+        except subprocess.CalledProcessError as exc:
+            failure = ArchiveFailure(ARCHIVE_FAILED_GIT, (exc.stderr or "").strip())
+        except subprocess.TimeoutExpired:
+            failure = ArchiveFailure(ARCHIVE_FAILED_TIMEOUT, "git mv timed out after 30s")
+    else:
+        failure = _archive_residue(cfg.project_root, archive_dir)
+
+    # --- COMMIT ------------------------------------------------------------
+    if failure is None and moved:
+        failure = _commit_archive_move(
+            cfg.project_root,
+            plan,
+            moved,
+            archive_dir,
+            auto=unregister,
+        )
+
+    if failure is not None:
+        _rollback_archive_move(cfg.project_root, moved, archive_dir, created_dirs)
+        return before, after, False, failure
+
+    # --- FINALIZE ----------------------------------------------------------
+    # The cleanup's events, the cleared worktree, the clu-ship lifecycle
+    # markers that must not haunt an archived plan (clu-ship.md phase 7), and
+    # any stale archive-failure marker a previous attempt left for the
+    # supervisor rule. One transaction, no subprocess inside it.
     _persist_worktree_cleanup(
         state_path,
         data,
         recorded_events,
-        remove_fields=("ship_pending", "ready_to_ship_announced"),
+        remove_fields=("ship_pending", "ready_to_ship_announced", "archive_failure"),
     )
     # Archival is the ONE moment events leave the hot table. Not a halt and not
     # a pause: both of those can be resumed or retried, and both read their own
@@ -6536,31 +6759,49 @@ def _perform_archive(
     # `events_archive` — where `clu state dump` still renders it and the tables
     # every poller reads no longer carry it.
     plan_store.op_archive_events(*st.key_for(state_path))
-    if _git_mv_exc is not None:
-        raise _git_mv_exc
-    if plan_moved:
-        # Commit the rename atomically. Both code paths (operator-driven
-        # cmd_archive and supervisor-driven auto_archive_rule) close the
-        # window where a staged-but-uncommitted rename forces the
-        # operator to chase down what `git status` reports. Auto-archive
-        # mode also needs the commit BEFORE unregister: if commit fails
-        # we'd otherwise leave a pruned registry alongside a dirty tree
-        # and the rule chain wouldn't retry.
-        msg = (
-            f"chore: auto-archive {plan} (post-merge cleanup)"
-            if unregister
-            else f"chore: archive {plan}"
-        )
-        subprocess.run(
-            ["git", "-C", str(cfg.project_root), "commit", "-m", msg],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
     if unregister:
         registry.unregister(cfg.project_root, plan)
-    return before, after, plan_moved
+    return before, after, bool(moved), None
+
+
+def _render_archive_failure(plan: str, failure: ArchiveFailure) -> str:
+    """What the operator reads when an archive did not happen."""
+    if failure.kind == ARCHIVE_FAILED_RESIDUE:
+        return (
+            f"archive of {plan!r} did not run: there is nothing left in the plan "
+            f"directory to move, but a rename into archive/{plan}/ is already "
+            f"staged in the canonical checkout — an earlier archive moved the "
+            f"files and never committed them:\n"
+            + "\n".join(f"  {ln}" for ln in failure.stderr.splitlines())
+            + f"\ncommit that rename or restore it, then re-run "
+            f"`clu archive --plan {plan}`."
+        )
+    heads = {
+        ARCHIVE_FAILED_HOOK: (
+            f"the archive commit for {plan!r} was refused by this repo's pre-commit "
+            f"hook — a code-review gate, not a git failure. The commit carried only "
+            f"the plan files it moved, so a gate that exempts plan documents would "
+            f"have let it through."
+        ),
+        ARCHIVE_FAILED_TIMEOUT: f"the archive of {plan!r} timed out waiting on git.",
+    }
+    # ARCHIVE_FAILED_INTERNAL is deliberately absent: `_perform_archive` never
+    # returns it. It exists for `auto_archive_rule`, which converts an
+    # unexpected exception into a failure record so one plan cannot end the
+    # tick for the rest — a path that has no CLI caller to render for.
+    lines = [heads.get(failure.kind, f"the archive of {plan!r} failed: git said no.")]
+    if failure.stderr:
+        lines.append("it said:")
+        lines.extend(f"  {ln}" for ln in failure.stderr.splitlines())
+    lines.append(
+        f"nothing was archived: the plan files are back where they were, "
+        f"{plan!r} is still registered, and its history is still live. Its "
+        f"worktree and branch were already torn down before the commit was "
+        f"attempted and are not restored — nothing is lost, the branch was "
+        f"merged before archiving began. Re-run `clu archive --plan {plan}` "
+        f"once the cause is cleared."
+    )
+    return "\n".join(lines)
 
 
 def cmd_archive(args) -> int:
@@ -6586,19 +6827,17 @@ def cmd_archive(args) -> int:
             f"plan {args.plan!r} is still RUNNING — pause or halt "
             f"first, or wait for plan_done before archiving",
         )
-    try:
-        before, after, plan_moved = _perform_archive(cfg, args.plan, unregister=False)
-    except subprocess.CalledProcessError as exc:
-        return _die(
-            ExitCode.GENERIC,
-            f"git operation failed during archive of {args.plan!r}: "
-            f"{exc.stderr.strip() or str(exc)}",
+    before, after, plan_moved, failure = _perform_archive(cfg, args.plan, unregister=False)
+    if failure is not None:
+        # A refused archive commit is the same condition `clu ship` reports:
+        # nothing is wrong with the plan or the checkout, and no amount of
+        # retrying changes it until the operator reviews or approves.
+        rc = (
+            ExitCode.REVIEW_GATE_REFUSED
+            if failure.kind == ARCHIVE_FAILED_HOOK
+            else ExitCode.GENERIC
         )
-    except subprocess.TimeoutExpired:
-        return _die(
-            ExitCode.GENERIC,
-            f"git operation timed out during archive of {args.plan!r}",
-        )
+        return _die(rc, _render_archive_failure(args.plan, failure))
     move_note = f" Plan file moved to archive/{args.plan}/." if plan_moved else ""
     if before is None:
         print(f"Archive {args.plan}: no worktree to clean.{move_note}")

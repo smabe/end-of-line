@@ -566,8 +566,21 @@ def auto_archive_rule(
 
     Fires at most once per tick (first-eligible-wins). Skips when
     `cfg.auto_archive` is False (forward-compat for phase config-opt-out-docs).
+
+    A failed archive is reported, never swallowed. `_perform_archive` is
+    all-or-nothing: it rolls its staged rename back and writes nothing durable,
+    so a failure leaves the plan registered, its history live and its worktree
+    record intact — which is to say eligible again on the very next tick. The
+    `archive_failure` stamp is what stops that from becoming a notification a
+    minute. Nothing clears it automatically: recovery is the operator running
+    `clu archive` once they have seen why, and that command's own success path
+    drops the stamp.
     """
-    from end_of_line.cli import _perform_archive  # noqa: PLC0415
+    from end_of_line.cli import (  # noqa: PLC0415
+        ARCHIVE_FAILED_INTERNAL,
+        ArchiveFailure,
+        _perform_archive,
+    )
 
     cfg = load_project_config(project_root)
     if not getattr(cfg, "auto_archive", True):
@@ -576,6 +589,8 @@ def auto_archive_rule(
     for p in plans:
         if p.state.get("status") != st.STATUS_DONE:
             continue
+        if p.state.get("archive_failure"):
+            continue
         wt = st.get_worktree(p.state)
         if not wt:
             continue
@@ -583,14 +598,50 @@ def auto_archive_rule(
         if not st.is_branch_merged_into(project_root, branch):
             continue
         try:
-            _perform_archive(cfg, p.slug, unregister=True)
+            _, _, _, failure = _perform_archive(cfg, p.slug, unregister=True)
         except Exception as exc:
-            log.warning(
-                "auto_archive_rule: %s archive failed — %s",
-                p.slug,
-                exc,
+            # Not git saying no — a filesystem or store error. Reported through
+            # the same surface rather than re-raised, because one plan's
+            # unexpected failure must not end the tick for every other plan in
+            # the project; and rolled into the same stamp, because the operator
+            # needs to hear about it exactly once either way.
+            log.warning("auto_archive_rule: %s archive failed — %s", p.slug, exc)
+            failure = ArchiveFailure(ARCHIVE_FAILED_INTERNAL, str(exc))
+        if failure is not None:
+            return RuleResult(
+                events_per_plan={
+                    p.state_path: [
+                        {
+                            "type": st.EVENT_ARCHIVE_FAILED,
+                            "kwargs": {
+                                "branch": branch,
+                                "reason": failure.kind,
+                                "detail": failure.stderr,
+                            },
+                        }
+                    ]
+                },
+                rule_name="auto_archive",
+                notifies=[
+                    (
+                        notify.KIND_PLAN_ARCHIVE_FAILED,
+                        notify.render_plan_archive_failed(
+                            p.slug,
+                            branch,
+                            failure.kind,
+                            failure.stderr,
+                        ),
+                    )
+                ],
+                field_updates_per_plan={
+                    p.state_path: {
+                        "archive_failure": {
+                            "reason": failure.kind,
+                            "ts": st.utcnow(),
+                        }
+                    }
+                },
             )
-            continue
         return RuleResult(
             events_per_plan={},
             rule_name="auto_archive",

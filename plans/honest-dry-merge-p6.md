@@ -37,7 +37,7 @@ See the master `plans/honest-dry-merge.md`. The decisions binding this phase:
   Edges: this is a bundled skill, read by workers at dispatch. A stale instruction here is executed, not merely read.
 - `tests/test_doctor.py` — assert the git version line is reported and that a below-floor version is flagged. (This is the real module name, confirmed this session; an earlier draft guessed `test_cli_doctor.py`, which does not exist.)
   Edges: extends existing doctor coverage; 0 production callers.
-- Consumes: `cmd_doctor`'s `_print_*_health` chain (`cli.py:3046-3058`); the outcome constants from p2; `ExitCode.REVIEW_GATE_REFUSED` from p3; `notify.KIND_PLAN_ARCHIVE_FAILED`, `notify.render_plan_archive_failed`, `state.EVENT_ARCHIVE_FAILED` and the archive-failure plan-state field from p4; the `clu ship --approved` flag from p5.
+- Consumes: `cmd_doctor`'s `_print_*_health` chain (`cli.py:3046-3058`); the outcome constants from p2; `ExitCode.REVIEW_GATE_REFUSED` from p3; `notify.KIND_PLAN_ARCHIVE_FAILED`, `notify.render_plan_archive_failed(slug, branch, reason, detail) -> str`, `state.EVENT_ARCHIVE_FAILED` (value `"archive_failed"`, fields `branch`/`reason`/`detail`) and the plan-state field **`archive_failure`** — note the field is `archive_failure`, NOT `archive_failed`, deliberately: the event type already owns that literal and a head field sharing it would read as the same thing in a state dump. Its value is `{reason, ts}`. `reason` on both is one of `cli.ARCHIVE_FAILED_HOOK|_GIT|_TIMEOUT|_RESIDUE|_INTERNAL`. All from p4; the `clu ship --approved` flag from p5.
 - Produces: `_print_git_health() -> None` — proposed name; consumed by `cmd_doctor` only.
 
 ## Decisions & findings

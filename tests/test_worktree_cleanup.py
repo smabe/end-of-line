@@ -267,14 +267,39 @@ class CmdArchiveTests(WorktreeCleanupBase):
         self.assertIn("no worktree", stdout)
 
     def test_archive_then_archive_is_idempotent(self) -> None:
-        # First archive removes; second archive sees None → "no worktree".
+        # First archive removes AND commits; the second finds nothing to do.
+        # OK is the honest answer here only because the first archive
+        # committed — see the sibling test for the case where it did not.
         self._init_plan("alpha", PLAN_BODY_ONE_PHASE_TMPL)
         self._set_status("alpha", st.STATUS_DONE)
         rc1, _stdout1, _ = self._archive("alpha")
         self.assertEqual(rc1, 0)
+        staged = subprocess.run(
+            ["git", "-C", str(self.project), "diff", "--cached", "--quiet"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(staged.returncode, 0, "first archive left the index dirty")
         rc2, stdout2, _ = self._archive("alpha")
         self.assertEqual(rc2, 0)
         self.assertIn("no worktree", stdout2)
+
+    def test_archive_rerun_over_an_uncommitted_rename_is_not_ok(self) -> None:
+        # A rename staged into archive/ with nothing left in plans/ to move is
+        # a half-archived plan: an earlier attempt moved the files and never
+        # committed them. Reporting "no worktree to clean" and OK here is how
+        # that state stayed invisible — the plan looks archived to a re-run
+        # while the repository still holds the rename.
+        self._init_plan("alpha", PLAN_BODY_ONE_PHASE_TMPL)
+        self._set_status("alpha", st.STATUS_DONE)
+        (self.project / "plans" / "archive" / "alpha").mkdir(parents=True)
+        _git(self.project, "mv", "plans/alpha.md", "plans/archive/alpha/")
+
+        rc, stdout, stderr = self._archive("alpha")
+
+        self.assertEqual(rc, ExitCode.GENERIC)
+        self.assertNotIn("no worktree", stdout)
+        self.assertIn("already staged", stderr)
 
     def test_refuses_unknown_plan(self) -> None:
         rc, _stdout, _stderr = self._archive("nonexistent")

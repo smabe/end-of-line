@@ -77,6 +77,30 @@ See the master `plans/honest-dry-merge.md`. The decisions binding this phase:
 - **Alternatives considered:** Keeping the order and adding compensating re-insertion — rejected: reconstructing archived events is strictly harder than not archiving them yet, and the compensation path would itself be untested.
 - **Evidence:** `cli.py:6329-6345` for the current ordering and the "ONE moment events leave the hot table" comment; `cross_plan_rules.py:562-563` for the worktree gate that strands the plan.
 
+### Finding: this shard was WRONG about which test encodes the false green
+The Work said `tests/test_worktree_cleanup.py:275-277` "actively asserts that a second `clu archive` returns 0 and prints 'no worktree' — encoding the accidental idempotence as expected behaviour", and the master's Background findings said the same. **Both are false**, verified this session against `HEAD`: `test_archive_then_archive_is_idempotent` re-runs archive after a first archive that SUCCEEDED (`rc1 == 0` is asserted), so the rename is committed, nothing is staged, and `rc 0` / "no worktree" is the honest answer. The false green lives in a re-run after a **failed** archive, which no test exercised at all. The correct assertion was strengthened rather than broken (it now also proves the first archive left a clean index), and the real case landed as `test_archive_rerun_over_an_uncommitted_rename_is_not_ok`.
+
+### Finding: `_merge_was_hook_refused` needed a SIBLING, not a generalisation
+Two of p3's three conjuncts are merge-only. Probed: `git ls-files -u` is empty after a refused plain commit, so the unmerged-index conjunct carries no information on this path; and p3 looks for `pre-merge-commit`, which git does not run for an ordinary commit. `_commit_was_hook_refused` keeps the same structure with the right conjuncts — caller establishes the failure, *something is staged* (which separates a refusal from "nothing to commit", also a plain non-zero), and an executable `pre-commit` or `commit-msg` in the effective hooks dir. It reuses p3's `_hooks_dir` unchanged.
+
+### Finding: assumptions closed by probe before the first edit
+1. `git commit -m MSG -- <src> <dst>` after a `git mv` records the rename and leaves unrelated staged paths staged — status after commit `M  other.txt`; `git show --name-status HEAD` → `R100 plans/a.md plans/archive/a/a.md`.
+2. A `pre-commit` exiting non-zero makes `git commit` return 1 with the hook's stderr on git's stderr, index untouched.
+3. Reversing a staged `git mv` with a second `git mv` restores worktree **and** index in one operation.
+4. `git ls-files -u` is empty after a refused plain commit (see the sibling-classifier finding).
+
+### Finding: the residue detector earned its place empirically
+With the rollback disabled, the retry test failed with the residue message rather than a false "no worktree" success — the exact pre-p4 state, caught. Post-p4 it is reachable only from an interrupted archive (a crash between the `mv` and the commit) or leftovers from the old engine.
+
+### Review finding, FIXED in this phase: a failed archive DOES leave something behind
+`/code-review` challenged the claim, and a probe against a real repo with a refusing `pre-commit` confirmed it: the plan files come back and the index is clean, but **the worktree directory, the local branch and the remote branch are all gone**, and the state still records `{'branch': 'clu/alpha', 'path': …}` naming all three. `_maybe_cleanup_worktree` runs inside STAGE and calls `_remove_worktree_and_branch(..., delete_remote=not cfg.keep_remote_branches)` before COMMIT can fail; the rollback covers the staged rename only, which is exactly what this shard scoped it to. Three places claimed otherwise — the operator notification, `_perform_archive`'s docstring and `ArchiveFailure`'s docstring — and all three now say what actually happened. Nothing is lost by the teardown (the branch was merged into origin/main before the plan became archivable), and the surviving worktree record is deliberate: clearing it is what strands the plan from every retry. Held by `test_notification_does_not_claim_the_worktree_survived`, mutation-checked (restore the old wording → 1 failure).
+
+### Deviations recorded
+- The broad `except Exception` in `auto_archive_rule` survived rather than being deleted, but it now REPORTS instead of swallowing. Deleting it would let one plan's filesystem error end the tick for every other plan in the project — a worse failure than the one this phase fixes.
+- `_perform_archive`'s success path also drops a stale `archive_failure` marker, so a successful `clu archive` leaves no state claiming a failure that has been resolved.
+- `ARCHIVE_FAILED_INTERNAL` is deliberately absent from `_render_archive_failure`'s message table, with a comment saying why: `_perform_archive` never returns it, so a CLI branch would be dead code.
+- **Sanctioned rename:** the plan-state field is `archive_failure`, not `archive_failed`. `EVENT_ARCHIVE_FAILED`'s value is already the string `"archive_failed"`, and a head field sharing that literal would read as the same thing in a state dump. Shape unchanged: one dict on the plan head, written by `field_updates_per_plan`, read only by this rule.
+
 ## Failure modes to anticipate
 
 - **The rollback must restore the working tree AND the index.** A `git mv` moved files on disk and staged the rename; undoing one without the other leaves a different, quieter mess. Verify by asserting `git status --porcelain` is empty and the original paths exist.

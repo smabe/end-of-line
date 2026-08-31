@@ -60,6 +60,12 @@ KIND_HEARTBEAT_LOOP_FAILING = "heartbeat_loop_failing"
 KIND_GATE_CLEAN = "gate_clean"
 KIND_GATE_DIRTY = "gate_dirty"
 KIND_PLAN_AUTO_ARCHIVED = "plan_auto_archived"
+# `auto_archive_rule` tried and the archive commit did not land. Fired at most
+# once per plan — the rule stamps `archive_failure` and skips the plan
+# afterwards, because a rolled-back archive leaves the plan eligible again on
+# the very next tick and an un-deduped failure would ping every minute. Not in
+# QUIET_HOURS_BYPASS_KINDS: the plan is intact and nothing is lost, so it waits.
+KIND_PLAN_ARCHIVE_FAILED = "plan_archive_failed"
 # DONE plans exist with unmerged worktree branches — surface the
 # copy-paste `clu ship` invocation in the inbox so the operator can
 # action it from wherever the notification lands (clu-ship.md).
@@ -291,6 +297,31 @@ def render_gate_error(batch_id: str, detail: str) -> str:
 
 def render_plan_auto_archived(slug: str, branch: str) -> str:
     return f"Auto-archived {slug} (branch {branch} merged to origin/main)"
+
+
+def render_plan_archive_failed(slug: str, branch: str, reason: str, detail: str) -> str:
+    """Body for KIND_PLAN_ARCHIVE_FAILED.
+
+    Leads with what survived, because the operator's first question about a
+    failed automatic step is what it left behind — and says plainly what did
+    not survive, because the worktree teardown happens before the commit that
+    failed and is not rolled back. `detail` is the git output as received; it
+    is tail-trimmed rather than paraphrased so a gate's own remedy reaches the
+    operator intact.
+    """
+    head = (
+        f"ARCHIVE FAILED: {slug} (branch {branch} merged to origin/main) — {reason}. "
+        f"Nothing was archived: the plan is still registered and its files are "
+        f"still in place. Its worktree and branch were torn down before the "
+        f"commit was attempted and are not restored; nothing is lost, the "
+        f"branch was merged before archiving began."
+    )
+    lines = [head]
+    if detail:
+        tail = detail.strip().splitlines()[-6:]
+        lines.extend(f"  {ln}" for ln in tail)
+    lines.append(f"Run: clu archive --plan {slug}")
+    return "\n".join(lines)
 
 
 def render_ready_to_ship(slugs: list[str], mode: str) -> str:
