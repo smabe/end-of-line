@@ -14,7 +14,7 @@
 - If it fails: no gate — fix-forward within the phase.
 - Shard: `plans/honest-dry-merge-p2.md`
 
-**Phase p3 — hook-refusal detection and merge cleanup on the apply path** *(safety gate)*
+**Phase p3 — hook-refusal detection and merge cleanup on the apply path** *(safety gate)* — **SHIPPED**
 - Enters when: p2 committed.
 - Done signal: a refused real merge is reported as a review-gate refusal with the remedy, the half-finished merge is aborted, and a batch ship stops rather than cascading.
 - If it fails: STOP. Shipping refusal detection without the abort makes the wedge worse, because the pre-approval in p4 makes the refusal path routine.
@@ -103,7 +103,7 @@ Downstream sweep at p1 — p2 clean (its reference to removing p1's `@unittest.e
 
 The two corrections are the same drift, in the two shards that predicted p1's helper: both said p1 would leave a "constant" for the empty-hooks override, and p1 shipped a **function** (`_disable_hooks(repo)`) because the per-invocation `-c` form the shard sketched cannot reach the `git merge` that `attempt_merge` runs inside its own worktree. p3's lift instruction and p4's Consumes line now name the real symbol and the post-p1 line hints, and p3's claim that `_git` must be lifted is corrected — it is already an alias for `tests/__init__.py`'s `git()`, so there is nothing to lift.
 
-**p2 SHIPPED** 2026-08-30 — see below for the commit id. `Ran 2511 tests` / `OK`, no expected failures: p1's bad-ref test now passes for real. **The plan's central claim is proved end to end** — in a throwaway repo whose `pre-merge-commit` refuses everything, a real `git merge --no-ff` is rejected with `BLOCKED:` while `attempt_merge` returns `clean`, `rev-list --count --all` is unchanged at 3 before and after, and no scratch worktree is ever created.
+**p2 SHIPPED** 2026-08-30, commit `1cb9fbe`. `Ran 2511 tests` / `OK`, no expected failures: p1's bad-ref test now passes for real. **The plan's central claim is proved end to end** — in a throwaway repo whose `pre-merge-commit` refuses everything, a real `git merge --no-ff` is rejected with `BLOCKED:` while `attempt_merge` returns `clean`, `rev-list --count --all` is unchanged at 3 before and after, and no scratch worktree is ever created.
 
 **Spec check at p2** — tasks 3/3 evidenced · 1 renamed (Task 1's constants, reason recorded), 1 mismatch resolved as a planning defect (Task 3's `Produces: none` shipped `notify.render_gate_error`) · 1 uncovered file, `end_of_line/notify.py`, resolved the same way · +1 file re-evidenced after the review fix (`tests/test_cli_validate.py`), scope revalidated
 
@@ -115,14 +115,27 @@ Downstream sweep at p2 — p3 1 item corrected · p4 1 item corrected · p5 clea
 - **p6** gained the closed git-floor question. p2's worker flagged that the engine now depends on `merge-tree --name-only`, which no RelNotes between 2.38 and 2.43 mentions, and warned the 2.38 floor might be too low. Checked against `git-merge-tree(1)` as published for 2.38.0 itself: both `-z` and `--name-only` are documented there. The floor stands at 2.38 and p6 is told not to re-derive it.
 - **Escalated to every unshipped shard as a Done criterion** (fifth-question class): every value a phase newly produces must have a named READER, proved by a test that fails when the reader is removed. p2 shipped exactly that defect — the engine filled `stderr_tail` on every clean merge and no printer ever read it — and p4 in particular is full of candidates: a new `EVENT_*` constant nothing emits, a notify kind nothing renders, an exit code nothing returns.
 
-NEXT is **p3**. Read `plans/honest-dry-merge-p3.md` FIRST.
+**p3 SHIPPED** 2026-08-30 — see below for the commit id. A refused ship now says so in plain terms, hands over the operator's own approval command, aborts the half-finished merge, and stops a batch instead of failing every later plan for a reason unrelated to it. Exit code `REVIEW_GATE_REFUSED = 12`.
 
-Binding decisions for p3, pulled inline so a compaction that drops the shard still leaves them visible:
-- The discriminator is structural, never textual. `githooks(5)`: `pre-merge-commit` does not run when a merge conflicts, so "the merge failed AND the unmerged index is empty" cannot be a conflict. The gate's `BLOCKED:` prose may label the message but must never be the test.
-- Only the `--no-ff` fallback can be refused; `--ff-only` creates no commit, so it never reaches a commit hook.
-- Abort before returning. A refusal leaves `MERGE_HEAD` and a staged merge behind, and nothing in `end_of_line/` aborts a merge today — left uncleaned it trips the canonical-dirty guard and blocks the next ship of *any* unrelated plan.
-- The third conjunct (is a commit hook actually configured for the repo under check?) is not optional and resolves the target repo at runtime. Note this repo's own gated status flipped at p1's commit, so do not reason from it.
-- p1 measured p3's exact scenario: a refused real merge exits 1, leaves `MERGE_HEAD` present with the merge staged, and returns an empty `git diff --diff-filter=U`. See p1's Decisions & findings.
+**Spec check at p3** — tasks 1/1 evidenced (no task tier) · 1 interface corrected (`_merge_was_hook_refused` lost the `stderr` parameter the draft forbade it to read), 4 private helpers shipped that the Produces line did not name · 3 files uncovered, all test-only and all resolved as planning defects · +1 file re-evidenced after the review fix (`tests/test_ship_apply_direct.py`), scope revalidated
+
+On the interface correction: the draft declared `_merge_was_hook_refused(project_root, stderr) -> bool` while its own body comment said "stderr only labels the message; it never gates the decision" — the two halves contradicted each other, and a parameter the function is forbidden to read is dead by construction. Shipped one-arg. Recorded as a planning defect rather than escalated: nothing a caller passes changes any decision the operator made, the structural-not-textual rule they approved is honoured more strictly by the shipped form than by the signature, and p4/p5's Consumes lines are corrected to match.
+
+Downstream sweep at p3 — p4 2 items corrected · p5 4 items extended · p6 clean · code: nothing obsoleted — p3 added an apply-path classifier and moved three test fixtures; it pinned nothing that an earlier phase built a guard against, and p2's `_render_merge_failure` / `_print_merge_advisories` are both still live at every call site · no upstream document declared, so no re-read is owed
+
+- **p4 and p5** both carried the two-argument `_merge_was_hook_refused`, and p5 also carried `_ship_apply_one_direct -> tuple[bool, str]`, which p3 changed to `tuple[ExitCode, str]` (a `bool` cannot carry WHICH failure, which is what "handle the refusal distinctly from a generic failure" requires). p4 additionally named the lifted fixture helpers by their old private spellings; they shipped public in `tests/__init__.py` as `make_tmp_repo`, `disable_hooks`, `install_hook`.
+- **p5 already contained the warning that would have prevented p3's one review finding**, and p3's worker never saw it: p5's failure-modes list records that the gate's own shell recipe breaks on a repository path containing a space. p3 quoted that recipe into the operator-facing message and shipped it unquoted; `/code-review` caught it independently and it is now `shlex.quote`'d. p5 is told the fix is already in the tree and to leave it intact, since p5 edits that same message.
+- **p5 gained three carry-ins from p3's measurements**: reuse `_hooks_dir` rather than re-deriving the git dir for the marker; "unset locally" does NOT mean ungated, because a machine-wide gate lives in the global config; and classification must stay BEFORE the abort, since `merge --abort` clears the very unmerged-index signal the classifier reads.
+
+NEXT is **p4**. Read `plans/honest-dry-merge-p4.md` FIRST.
+
+Binding decisions for p4, pulled inline so a compaction that drops the shard still leaves them visible:
+- The pathspec on the archive commit is the ROOT-CAUSE fix, not tidiness. The commit carries no pathspec today, so it sweeps any unrelated staged work in the canonical checkout into an archive commit — and it is precisely that swept code file which turns an archive commit into a gate refusal, since the operator's gate deliberately exempts `plans/`.
+- Split at the durability seam: every durable step moves AFTER the commit that can fail. Today the state write and the events archival — the latter documented as unresumable — both happen before it.
+- Roll the staged rename back on failure, making the archive all-or-nothing. There is no rollback anywhere in the package today and no `git reset` at all.
+- Clearing the worktree record is what kills every retry path, so no retry design may depend on that field surviving.
+- A failed archive must not re-notify every tick: record the failure on the plan and gate the rule on it.
+- p4 runs BEFORE p5 deliberately — p5's pre-approval is what would otherwise make an archive wedge reachable by design, since a `--approved` ship spawns the tick that runs the archive and the gate's marker is already spent by then.
 
 ## Goal
 

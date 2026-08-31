@@ -8,7 +8,6 @@ incident: textual-merge succeeds but suite fails on a renamed function.
 from __future__ import annotations
 
 import shutil
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,61 +15,12 @@ from unittest import mock
 from end_of_line import dry_merge
 from end_of_line.dry_merge import attempt_merge
 from tests import git as _git
+from tests import install_hook as _install_hook
+from tests import make_tmp_repo as _make_tmp_repo
 
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
-
-
-def _disable_hooks(repo: Path) -> None:
-    """Point this fixture repo at an empty hooks directory.
-
-    A developer machine may install a machine-wide hooks path (a commit-review
-    gate, for one), and those hooks refuse the commits and merges a fixture
-    makes.  The override is repo-local rather than per-invocation because
-    `attempt_merge` runs its own `git merge` inside a worktree added from this
-    repo: flags on the fixture's own git calls never reach it, while repo-local
-    config is inherited by every command run against the repo and by its
-    worktrees.  The directory is real and empty — an override pointing at a
-    missing path happens to work today, but nothing promises it will.
-    """
-    empty = repo / ".git" / "empty-hooks"
-    empty.mkdir(exist_ok=True)
-    _git(repo, "config", "core.hooksPath", str(empty))
-
-
-def _install_hook(repo: Path, name: str, body: str) -> None:
-    """Point this fixture repo at a hooks directory holding one hostile hook.
-
-    The mirror image of `_disable_hooks`, and repo-local for the same reason:
-    `attempt_merge` runs its own git commands against this repo, so a flag on
-    the fixture's own invocation never reaches them.  A fixture uses this to
-    reproduce a machine-wide review gate that refuses what it is given.
-    """
-    hooks = repo / ".git" / "hostile-hooks"
-    hooks.mkdir(exist_ok=True)
-    hook = hooks / name
-    hook.write_text(body)
-    hook.chmod(0o755)
-    _git(repo, "config", "core.hooksPath", str(hooks))
-
-
-def _make_tmp_repo() -> Path:
-    """Create a minimal git repo in a temp dir.
-
-    Returns the Path.  Caller owns cleanup (wrap in TemporaryDirectory or
-    add to self.addCleanup).
-    """
-    d = Path(tempfile.mkdtemp(prefix="clu-test-repo-"))
-    _git(d, "init", "-q", "-b", "main")
-    _disable_hooks(d)
-    _git(d, "config", "user.email", "t@test.invalid")
-    _git(d, "config", "user.name", "Test User")
-    # initial commit so branches have a common base
-    (d / "README").write_text("init\n")
-    _git(d, "add", "README")
-    _git(d, "commit", "-m", "init")
-    return d
 
 
 def _branch(repo: Path, name: str) -> None:

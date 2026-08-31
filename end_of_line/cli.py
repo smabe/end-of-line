@@ -296,6 +296,11 @@ class ExitCode(IntEnum):
     # Worker called `clu queue add` but has already hit the per-phase cap
     # (default: DEFAULT_MAX_QUEUE_ADDS_PER_PHASE). Operator path is uncapped.
     QUEUE_CAP = 11
+    # The real merge into main was refused by a project commit hook — a
+    # code-review gate, in practice. Distinct from GENERIC because nothing
+    # is wrong with the branch, the plan or the checkout: the operator has
+    # to approve or review, and no amount of retrying changes that.
+    REVIEW_GATE_REFUSED = 12
 
 
 def _die(rc: ExitCode | int, msg: str) -> int:
@@ -5753,17 +5758,156 @@ def _cmd_ship_direct_plan(args) -> int:
         return ExitCode.OK
 
     # Apply.
-    ok, msg = _ship_apply_one_direct(
+    rc, msg = _ship_apply_one_direct(
         project_root,
         branch,
         args.plan,
         keep_remote_branches=cfg.keep_remote_branches,
     )
-    if not ok:
-        return _die(ExitCode.GENERIC, msg)
+    if rc != ExitCode.OK:
+        return _die(rc, msg)
     _spawn_post_action_tick(cfg)
     print(msg + "; auto-archive triggered.")
     return ExitCode.OK
+
+
+def _git_stdout(project_root: Path, *args: str) -> str | None:
+    """Stripped stdout of a read-only git query, or None if git said no."""
+    r = subprocess.run(
+        ["git", "-C", str(project_root), *args],
+        capture_output=True,
+        text=True,
+    )
+    if r.returncode != 0:
+        return None
+    return r.stdout.strip()
+
+
+def _hooks_dir(project_root: Path) -> Path | None:
+    """The directory git will look in for this repo's hooks.
+
+    Returns None when the repo cannot be resolved at all. `core.hooksPath`
+    is read at whatever scope it is set — a machine-wide gate lives in the
+    global config and a repo can override it locally, and only the effective
+    value says which hooks actually run here. git-config(1): "The path can
+    be either absolute or relative. A relative path is taken as relative to
+    the directory where the hooks are run", and githooks(5) puts that
+    directory at the root of the working tree (or $GIT_DIR when bare).
+    """
+    gitdir = _git_stdout(project_root, "rev-parse", "--absolute-git-dir")
+    if gitdir is None:
+        return None
+    configured = _git_stdout(project_root, "config", "--get", "core.hooksPath")
+    if not configured:
+        return Path(gitdir) / "hooks"
+    hooks = Path(configured).expanduser()
+    if hooks.is_absolute():
+        return hooks
+    toplevel = _git_stdout(project_root, "rev-parse", "--show-toplevel")
+    return (Path(toplevel) if toplevel else Path(gitdir)) / hooks
+
+
+def _merge_was_hook_refused(project_root: Path) -> bool:
+    """Did a commit hook refuse the merge that just failed?
+
+    Call this ONLY after a real `git merge` returned non-zero: that failure
+    is the first of three conjuncts and the caller is what establishes it.
+    The other two are structural, never textual — the gate's refusal is
+    prose with several variants and the operator may reword any of them,
+    while what git does is documented and cannot drift:
+
+    1. (caller) the merge failed;
+    2. the index holds no unmerged entries, so it was not a conflict —
+       githooks(5) says `pre-merge-commit` "will not be executed" when the
+       merge cannot be carried out automatically, so a refusal and a
+       conflict are mutually exclusive on this path;
+    3. an executable `pre-merge-commit` is actually installed for the repo
+       UNDER CHECK. Without this, every non-conflict merge failure in an
+       unhooked repo — a missing ref, a file the merge would overwrite —
+       would be blamed on a gate that is not there, and the operator would
+       be sent to fix something that does not exist.
+
+    Must be called BEFORE `_abort_merge`, which clears the unmerged entries
+    conjunct 2 reads.
+    """
+    unmerged = _git_stdout(project_root, "ls-files", "-u")
+    if unmerged is None or unmerged:
+        return False
+    hooks = _hooks_dir(project_root)
+    if hooks is None:
+        return False
+    hook = hooks / "pre-merge-commit"
+    # githooks(5): "Hooks that don't have the executable bit set are ignored."
+    return hook.is_file() and os.access(hook, os.X_OK)
+
+
+def _abort_merge(project_root: Path) -> None:
+    """Undo a merge that failed part-way, best-effort.
+
+    A refused merge leaves MERGE_HEAD and a fully staged merge behind. Left
+    there it is useless to everyone — the operator cannot complete it
+    without satisfying the gate — while the ship paths' canonical-dirty
+    guards read it as uncommitted work and refuse the next ship of any
+    unrelated plan, naming a problem nobody caused.
+
+    Failure is reported, not swallowed: `git merge --abort` also fails when
+    no merge ever started, which is a normal outcome for some of the merge
+    failures this is called after, and the warning is how an operator sees
+    which one happened.
+    """
+    r = subprocess.run(
+        ["git", "-C", str(project_root), "merge", "--abort"],
+        capture_output=True,
+        text=True,
+    )
+    if r.returncode != 0:
+        print(
+            f"warning: `git merge --abort` failed (non-fatal): {r.stderr.strip()}",
+            file=sys.stderr,
+        )
+
+
+def _render_gate_refusal(
+    project_root: Path,
+    branch: str,
+    plan_slug: str,
+    stderr: str,
+) -> str:
+    """What the operator reads when a commit hook refused their ship.
+
+    The remedy is quoted from the gate itself rather than invented here, so
+    following it cannot drift away from what the hook actually honours.
+    """
+    lines = [
+        f"git merge {branch!r} → main was refused by this repo's "
+        f"pre-merge-commit hook — a code-review gate, not a merge conflict. "
+        f"The half-finished merge has been aborted; main and {branch!r} are "
+        f"both untouched, so nothing was lost and nothing needs resolving.",
+    ]
+    if stderr:
+        lines.append("the hook said:")
+        lines.extend(f"  {ln}" for ln in stderr.splitlines())
+    lines.extend(
+        [
+            "to let this merge through, either record a code review in this "
+            "worktree, or — if you approve skipping review here — arm the "
+            "gate's own single-use marker at main's current tip:",
+            # Quoted: the operator pastes this, and an unquoted path with a
+            # space in it makes git read half of it as a subcommand and the
+            # marker land somewhere the gate never looks.
+            f"  gitdir=$(git -C {shlex.quote(str(project_root))} rev-parse "
+            f"--absolute-git-dir); "
+            f"{{ git -C {shlex.quote(str(project_root))} rev-parse --verify "
+            f"--quiet HEAD || echo none; }} "
+            f'> "$gitdir/code-review-skip-once"',
+            f"  then re-run `clu ship --plan {plan_slug} --direct --yes`.",
+            "that approval is spent by the commit it lets through and expires "
+            "the moment anything else moves HEAD. `clu ship --approved` will "
+            "arm the marker for you — that flag is the next step in this work "
+            "and does not exist yet.",
+        ]
+    )
+    return "\n".join(lines)
 
 
 def _ship_apply_one_direct(
@@ -5772,14 +5916,18 @@ def _ship_apply_one_direct(
     plan_slug: str,
     *,
     keep_remote_branches: bool,
-) -> tuple[bool, str]:
+) -> tuple[ExitCode, str]:
     """Apply the destructive ship steps for one plan in direct mode.
 
-    Returns (success, message). On success, message is the one-line
-    summary suitable for stdout. On failure, message is a human
-    error string suitable for stderr / _die. Branch-push warnings
-    are emitted directly to stderr inside the helper — they don't
-    block success.
+    Returns (exit code, message). ExitCode.OK means shipped, and the
+    message is the one-line summary suitable for stdout. Anything else
+    is a failure and the message is a human error string suitable for
+    stderr / _die. The code carries WHICH failure, because a merge the
+    project's code-review gate refused is not the caller's problem to
+    retry the way a push race is: it needs the operator, and a batch
+    that keeps going after one only fails every later plan for a reason
+    that has nothing to do with it. Branch-push warnings are emitted
+    directly to stderr inside the helper — they don't block success.
 
     `keep_remote_branches`: when True, also push the feature branch
     to origin (legacy behavior, retained for operators who want a
@@ -5797,7 +5945,7 @@ def _ship_apply_one_direct(
         text=True,
     )
     if r.returncode != 0:
-        return False, f"git checkout main failed: {r.stderr.strip()}"
+        return ExitCode.GENERIC, f"git checkout main failed: {r.stderr.strip()}"
 
     r = subprocess.run(
         ["git", "-C", str(project_root), "merge", "--ff-only", branch],
@@ -5814,7 +5962,17 @@ def _ship_apply_one_direct(
             text=True,
         )
         if r.returncode != 0:
-            return False, (f"git merge {branch!r} → main failed: {r.stderr.strip()}")
+            # Classify BEFORE aborting: the unmerged-index test the
+            # classifier reads is exactly what `merge --abort` clears.
+            refused = _merge_was_hook_refused(project_root)
+            _abort_merge(project_root)
+            if refused:
+                return ExitCode.REVIEW_GATE_REFUSED, _render_gate_refusal(
+                    project_root, branch, plan_slug, r.stderr.strip()
+                )
+            return ExitCode.GENERIC, (
+                f"git merge {branch!r} → main failed: {r.stderr.strip()}"
+            )
 
     r = subprocess.run(
         ["git", "-C", str(project_root), "push", "origin", "main"],
@@ -5822,7 +5980,7 @@ def _ship_apply_one_direct(
         text=True,
     )
     if r.returncode != 0:
-        return False, (
+        return ExitCode.GENERIC, (
             f"git push origin main failed: {r.stderr.strip()}; "
             f"local main is ahead of origin — re-run "
             f"`clu ship --plan {plan_slug} --direct --yes` to retry."
@@ -5848,12 +6006,12 @@ def _ship_apply_one_direct(
     # not, the push side-effect didn't update the local ref and the
     # post-action tick would be premature.
     if not st.is_branch_merged_into(project_root, branch, "origin/main"):
-        return False, (
+        return ExitCode.GENERIC, (
             f"push succeeded but origin/main didn't advance past "
             f"{branch!r}; investigate before triggering auto-archive."
         )
 
-    return True, f"shipped {plan_slug!r}: {branch!r} → main"
+    return ExitCode.OK, f"shipped {plan_slug!r}: {branch!r} → main"
 
 
 def _cmd_ship_direct_all_done(args) -> int:
@@ -5934,28 +6092,44 @@ def _cmd_ship_direct_all_done(args) -> int:
     # Apply.
     apply_failures: list[tuple[str, str]] = []
     successes: list[str] = []
-    for slug, branch in eligible:
+    refused = False
+    for idx, (slug, branch) in enumerate(eligible):
         if slug in validate_failures:
             print(f"skipped {slug}: validate failed", file=sys.stderr)
             continue
-        ok, msg = _ship_apply_one_direct(
+        rc, msg = _ship_apply_one_direct(
             project_root,
             branch,
             slug,
             keep_remote_branches=cfg.keep_remote_branches,
         )
-        if ok:
+        if rc == ExitCode.OK:
             successes.append(slug)
             print(msg)
-        else:
-            apply_failures.append((slug, msg))
-            print(f"failed {slug}: {msg}", file=sys.stderr)
+            continue
+        apply_failures.append((slug, msg))
+        print(f"failed {slug}: {msg}", file=sys.stderr)
+        if rc == ExitCode.REVIEW_GATE_REFUSED:
+            # The gate refuses the operator, not this plan. Every plan
+            # after it would be refused for the same reason, and reporting
+            # them as failures buries the one thing that has to be fixed.
+            refused = True
+            remaining = [s for s, _ in eligible[idx + 1 :] if s not in validate_failures]
+            if remaining:
+                print(
+                    f"stopping the batch: {len(remaining)} plan(s) not attempted "
+                    f"— {', '.join(remaining)}",
+                    file=sys.stderr,
+                )
+            break
 
     if successes:
         _spawn_post_action_tick(cfg)
 
     print("")
     print(f"shipped {len(successes)}/{len(eligible)} plan(s).")
+    if refused:
+        return ExitCode.REVIEW_GATE_REFUSED
     if apply_failures or validate_failures:
         return ExitCode.GENERIC
     return ExitCode.OK
