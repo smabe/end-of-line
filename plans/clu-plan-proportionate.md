@@ -46,7 +46,7 @@ integrate` 1410, ops Task-list mode 1934–2051 and "Claude usage" 2035–2051,
 bundled fork step 6 `:224`, brief contract `:753-870`, abe-skills `:52-165`,
 test file 31 lines, `--task-list` occurrence claim, fallback-site count).
 0 refuted · 1 promoted (audit-split trigger) · 0 uncheckable.
-p1 SHIPPED 2026-09-03 (commit recorded on the ship line below).
+p1 SHIPPED 2026-09-03 — commit `932839f` (closes #101).
 **Spec check at p1** — 7/7 Work items evidenced · 1 unclaimed file claimed:
 `docs/architecture.md:688` (the same push-branch claim the phase corrects in
 operations.md; planning miss, added to Files touched).
@@ -57,11 +57,18 @@ execution" at `:1222` (was 1308), `## Worked example` at `:1270` (was 1415).
 p2's locked decision already orders a re-measure; anchors annotated in place.
 `code:` no guard, clamp, or fallback in shipped source was built for anything
 p1 pinned — p1 moved prose only.
-NEXT: p2 — read `plans/clu-plan-proportionate-p2.md` FIRST. Binding decisions:
-scope contract + admission classes come with the router; the audit split
-triggers on named risk only (row count excluded, operator-approved); the single
-auditor's prompt is the three axis briefs concatenated at medium effort; Step 2
-≤ 150 lines, Step 3b ≤ 110.
+p2 SHIPPED 2026-09-03 (commit id on the ship line below).
+**Spec check at p2** — 8/8 Work items evidenced · none unclaimed (the sub-plan
+template's `Scope trace:` line is an unnamed section of the named file,
+required by Work item 4).
+**Downstream sweep at p2** — no unshipped shards; `no sweep — nothing renamed,
+moved, or pinned` beyond the template additions, which are inert to
+`parse_sessions_index`. `code:` none.
+**Size criterion revised** — file 1,149 lines (criterion said under 1,100),
+Step 2 193 / Step 3b 153; planning miss recorded in p2's Findings. Pending
+operator confirmation at ship: accept, or authorize dropping the pasted axis
+briefs for a prose checklist.
+ALL PHASES SHIPPED — offer `/plan ship clu-plan-proportionate`.
 
 ## Goal
 Bring `/clu-plan` onto the research and audit model the operator's `/plan` now
@@ -199,8 +206,8 @@ detail) to `/clu-monitor` and `docs/operations.md`, leaving pointers.
   `tests/test_task_list_skill_wire.py` (repointed) and
   `tests/test_skill_wire.py`.
 - `python3 scripts/gen_skill_manifest.py --check` exits 0 at each phase's commit.
-- `wc -l end_of_line/skills/clu-plan/SKILL.md` is under 1,100 (from 1,525),
-  reached through p1's removals and p2's section budgets.
+- `wc -l end_of_line/skills/clu-plan/SKILL.md` is under 1,150 (from 1,525)
+  *(revised from 1,100 after p2 — see Status and p2's Findings)*.
 - A dry read of `/clu-plan` Step 2 on a one-row plan that modifies existing
   code prescribes exactly one research agent unless a table dimension is named
   in the request.

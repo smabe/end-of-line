@@ -95,16 +95,11 @@ Each saved phase is ~30–60s of dead time off the plan's wall clock.
 
 ### Step 2: Pre-author research (mandatory)
 
-This is the E in EPCC (explore → plan → code → commit) — the same
-unconditional pre-draft exploration gate `/plan` enforces before any
-plan text is written — but for clu-plans it runs BEFORE drafting (not
-after a first approval), because the master's Locked-decisions and
-Files-touched sections commit to specific file paths, function
-signatures, and behaviors the moment they're written. A worker
-dispatched off those paths inherits whatever the research got wrong.
-There is no "small plan" exception and no opt-out: research grounds
-the master, and the master is the contract the cold-context worker
-can't push back on.
+The E in EPCC, run BEFORE drafting rather than after a first approval:
+the master commits to specific paths, signatures, and behaviors the
+moment it is written, and the worker dispatched off them inherits
+whatever the research got wrong. No "small plan" exception, no opt-out;
+the master is the contract a cold worker can't push back on.
 
 **Hand off opaque diagnostic cases to `/diagnose` first.** If the
 symptom is genuinely opaque (no obvious hypothesis, multiple plausible
@@ -113,356 +108,182 @@ cause BEFORE scoping phases here. /diagnose finds the cause; clu-plan
 scopes the fix. A cold worker can't run a disciplined diagnosis loop
 mid-phase — don't ship it a master built on a guessed root cause.
 
+#### Freeze the scope contract, before any research
+
+Read the operator's words and any issue or spec, then write five fields
+— carried verbatim into every research brief and Step 3b auditor, and
+into the master's `## Scope contract` (template, Step 3): requested
+outcome, named semantic boundary, explicit inclusions, explicit
+exclusions, intent class.
+
+The operator's scope outranks research recommendations. Research may
+correct a false premise or prove an excluded item is a safety
+prerequisite; a cleaner architecture being available never expands the
+requested outcome — for clu, widened scope becomes a row a cold worker
+executes with nobody to ask why.
+
 #### Stage zero — settle design forks first
 
-Before any team below is briefed, read the operator's goal and the
-code long enough to answer one question: **is there a fork between two
-or more candidate designs whose outcomes would produce DIFFERENT
-Sessions-index row sets** — different row count, ordering, scope, or
-effort? Every such fork is routed HERE, before Team A or B is briefed,
-by what settles it. The teams are briefed against a design that
-exists — research run against an unsettled fork answers about a shape
-that may be discarded.
+Before the investigator is briefed, read the goal and the code long
+enough to answer one question: **is there a fork between two or more
+candidate designs whose outcomes would produce DIFFERENT Sessions-index
+row sets** — different row count, ordering, scope, or effort? Every such
+fork routes HERE, by what settles it: the investigator has to be briefed
+against a design that exists.
 
-The clu-specific stake: a cold-context worker inherits an unsettled
-fork with no operator at its elbow. It can reach one via `clu block`,
-but that costs a dispatch round-trip and an iMessage the operator has
-to answer from wherever they are. The anti-pattern is a Sessions-index
-row whose scope is "decide X" — every row after it was drafted against
-an assumed answer, and if the answer goes the other way, the plan gets
-rewritten mid-dispatch, which is the outcome planning exists to
-prevent.
+The clu-specific stake: a cold-context worker inherits an unsettled fork
+with no operator at its elbow, reachable only via `clu block` — a
+dispatch round-trip plus a notification answered from wherever they are.
+The anti-pattern is a row whose scope is "decide X": every row after it
+was drafted against an assumed answer, and if it goes the other way the
+plan gets rewritten mid-dispatch.
 
 **Route each fork by what closes it:**
 
-- **Closable by reading code or docs this session** → close it now and
-  write it into the master's Locked design decisions as a settled
-  decision, with the `file:line` or URL that closed it.
+- **Closable by reading code or docs this session** → close it now into
+  the master's Locked design decisions as settled, with the `file:line`
+  or URL that closed it.
 - **Hinges on the operator's product intent** → ask now, as a
   plain-English forced binary: what is being decided, what each answer
-  commits the plan to, evidence beneath. Do not defer it to Step 4 —
-  the row set depends on the answer, so drafting first means drafting
-  a plan you may throw away.
+  commits the plan to, evidence beneath. Do not defer it to Step 4 — the
+  row set depends on the answer, so drafting first drafts a plan you may
+  throw away.
 - **Only the research can inform it** → NAME it now and brief the
-  teams neutrally on the territory the candidates share (the
-  neutral-brief rule stands — no agent is told the candidates). When
-  research returns, read its findings against each candidate, draft on
-  the one the evidence best supports, and cite the findings that
-  support the reading. The fork then goes to the operator at Step 4 as
-  a forced binary carrying the evidence for BOTH candidates, so your
-  reading is theirs to overturn rather than a silent default. If they
-  pick the other candidate, re-run the affected research against the
-  winner and re-run Step 3b over the rewrite.
+  research neutrally on the territory the candidates share (neutral
+  brief, below). Draft on
+  the candidate the evidence best supports, cite it, and put the fork to
+  the operator at Step 4 as a forced binary carrying the evidence for
+  BOTH. If they pick the other, re-research against the winner and
+  re-run Step 3b over the rewrite.
 
-**Forks surfaced later by research are routed the same way
-retroactively**, and once a winner exists the affected teams are
-RE-DISPATCHED against it — their first pass answered about a shape you
-have now discarded, so its findings describe code that won't be
-written. That re-dispatch does not count against the agent-count
-table: re-asking a question against the design that actually won is
-not new breadth. **What does NOT count as a fork:** a question whose
-answer changes only a sub-plan's internals — an implementation detail
-inside a phase — and leaves the Sessions-index row set alone. The
-trigger is "would the row set be different", not "could this go wrong
-later".
+**Forks surfaced later by research route the same way retroactively**,
+and the affected agents are RE-DISPATCHED against the winner — their
+first pass answered about a shape you discarded. **What does NOT count
+as a fork:** a question changing only a sub-plan's internals and leaving
+the row set alone. The trigger is "would the row set be different".
 
-#### Three research teams
+#### Research — one investigator, specialists by named risk
 
-Why teams and not topics: the old shape asked three topic questions
-that were all versions of *what exists and what's canonical*. None
-asked **what breaks when I touch this** — which is where
-implementation surprises on refactors actually come from. Knowing a
-function has four callers says nothing about whether one of them
-depends on it being slow, on it running before something else, or on a
-side effect nobody wrote down. Team A exists for that question.
+**Default: one primary investigator.** Its brief is the scope contract
+verbatim, the operator's goal in the operator's words, and the files in
+play — **never the approach you have in mind.** "We're adding a helper
+to X" hands the agent your assumption and it comes back agreeing; if you
+cannot describe the territory without naming your solution, the solution
+is already load-bearing before any research ran. Brief it with
+questions sharp enough that a generalist would not have written them —
+"research X" returns an inventory. It answers what exists; what else
+reads or writes the same state; what the change BREAKS — callers, and their callers, out to where a
+difference becomes visible to a user or another system, plus ordering
+contracts, side effects, and incidental behavior (the retry that is also
+a debounce, the log line something greps for, the invariant a deleted
+guard enforced and where it is re-established); what the canonical local
+pattern is; and what shape this would be if rewritten from scratch,
+recorded even when the plan doesn't adopt it.
 
-Dispatch every agent in a single message so they run in parallel.
-Pass the briefs below as written (placeholders filled) — paraphrasing
-them into one generic "go research this" is the degradation the team
-split exists to prevent.
+**Add exactly one specialist per risk dimension actually present** in
+the requested change:
 
-**All research agents are `subagent_type: "general-purpose"` — never
-`Explore`.** Per Claude Code's subagent docs: "Explore and Plan are
-the only subagents that omit CLAUDE.md and git status. There is no
-frontmatter field or per-agent setting to change which agents skip
-them" (code.claude.com/docs/en/sub-agents, "What loads at startup").
-An Explore-typed researcher silently loses every standing project rule
-— the verify-before-stating gate, any project-specific API gate —
-which is exactly what research correctness depends on.
+| Dimension present | Specialist |
+|---|---|
+| A distinct external API, SDK, or framework contract | its official docs + canonical samples: the framework's canonical pattern here, working examples under this project's dependencies or in vendor sample repos, and the footguns the docs themselves call out |
+| Persistence or wire — a representation crossing a process, device, or service boundary under a compatibility contract, or stored and read back under a schema or version | the stored/transmitted representation, its migration path, and who else has to agree |
+| Concurrency or ordering | what runs when, twice, or not at all |
+| UI | rendered states, accessibility, and what a user would notice |
+| An algorithm from a paper, talk, engine docs, or a third-party primitive | what the inner loop does beyond the formula on the page; what drifts, diverges, or oscillates under sustained load if only the formula ships; the engine-source details the API docs omit; and the minimum executable test that catches a naive implementation, as an exact scenario — initial state, applied conditions, horizon, expected vs. failing behavior |
+| Security boundary | authn/authz, data handling, attack surface |
 
-**NEUTRAL BRIEFS FOR TEAMS A AND B.** They receive the operator's goal
-in the operator's words plus the files in play — **never the approach
-you have in mind.** A brief that says "we're adding a helper to X" has
-already handed the agent your assumption, and what comes back will
-agree with it. If you cannot describe the territory without naming
-your solution, that is the signal your solution is already doing
-load-bearing work before any research ran.
+The algorithm row's test lands as the first commit of the first phase
+that can run it. If it fails when it lands, the research was
+incomplete: the sub-plan tells the worker to `clu block` back to Step
+2, never to tune past it.
 
-**Team A — CHANGE IMPACT (3 agents).** *Skipped only when the plan
-creates new code and modifies none.* That trigger is observable — read
-the draft Files-touched list to decide — not a judgment call about
-whether something "counts as a refactor."
+**Do not add a specialist for file count, plan size, phase count,
+category, or a shape that merely resembles a dimension.** Rendering
+output as JSON — a CLI's stdout, a local report, a log line — is
+ordinary output work, not persistence or wire, unless the request or the
+code establishes an external consumer with a compatibility contract to
+keep. A marginal agent re-covering another's ground is not a dimension.
+**Effort, not headcount, is the cost dial:** a specialist answering one
+narrow question runs at low effort, and trimming an agent cuts a
+question where lowering its effort does not.
 
-A1 — fan-in and observable behavior:
+Dispatch every agent in one message so they run in parallel. **All are
+`subagent_type: "general-purpose"` — never `Explore`**, which omits
+CLAUDE.md and git status with no way to opt back in
+(code.claude.com/docs/en/sub-agents) — every rule research correctness
+depends on. No clu-plan dispatch, research or audit, carries `/plan`'s
+line-start dispatch markers: clu-plan stays invisible to the
+machine-wide plan-dispatch gate by design, and carrying them would
+hard-couple clu authoring to `/plan`'s boilerplate wording.
 
-```
-Map who depends on {files/symbols in play}, and how far the dependency
-reaches.
-
-- Direct callers, then callers of those callers, out to the point
-  where a difference would become visible to a user or to another
-  system. Stop there and say where you stopped.
-- For each call site: what does it assume about this code that isn't
-  in the signature? Return-value shape, nullability, whether it can
-  throw, whether it's safe to call twice.
-- Which call sites would keep compiling but start behaving differently
-  if the change goes in? Those are the dangerous ones — a compiler
-  error is a fixed bug, a silent behavior change is a shipped one.
-
-Do NOT report a file map or a directory structure. If your report
-reads like an inventory of what exists, you have answered the wrong
-question.
-```
-
-A2 — incidental behavior:
-
-```
-Everything being changed or deleted here does something BEYOND its
-stated job. Find it.
-
-- What does this code do incidentally? Timing, ordering, caching, a
-  retry that is also acting as a debounce, a log line something greps
-  for, a lock held slightly longer than needed that another path
-  relies on.
-- For anything being DELETED: what was it doing that nobody
-  documented? Name the invariant it enforced, then search for where
-  that invariant would be re-established afterwards. If you can't
-  find one, say so — that is the finding.
-- What would still pass every existing test and still be broken?
-
-Quote file:line. Speculation is fine if labelled, but label it.
-```
-
-A3 — shared state and ordering contracts:
-
-```
-Map what else touches the same state as {files/symbols in play}.
-
-- Every other reader and writer of the same state, queue, cache,
-  file, or external resource.
-- Ordering contracts: what breaks if this runs earlier, later, twice,
-  not at all, or concurrently with its neighbours? Walk realistic
-  sequences, not just the happy path.
-- Where does this code's correctness depend on something else having
-  already run? Is that dependency enforced, or is it just true today?
-
-Cite file:line for each coupling. Rank by how silent the failure
-would be.
-```
-
-**Team B — ADVERSARIAL CODE READ (1 agent; 2 when the change spans
-modules).** Attacks the *existing* design — the neutral-brief rule
-applies to this team especially.
-
-B1 — attack the existing design:
-
-```
-Read {files in play}. Your job is not to review a proposed change —
-it is to find what is wrong with the code as it stands today.
-
-- What undocumented invariant does this code depend on? What would a
-  new contributor break within a week because nothing states it?
-- Where does the naming lie? Functions whose names describe less (or
-  more) than they do, types whose names describe a role they no
-  longer play.
-- What do you have to know that isn't in this file to change it
-  safely?
-- What is here only because of how it was built, rather than what it
-  needs to do?
-
-Then the question this brief exists for: if you were writing this
-from scratch today, knowing what it must do, what shape would it be?
-Describe that shape concretely. Do not soften it toward the current
-design and do not weigh how much work the difference would be — that
-is explicitly not your input. If the honest answer is "roughly what's
-there," say that plainly; a clean bill of health from this brief is a
-real result.
-```
-
-**Team C — IMPLEMENTATION SPECIALISTS (2 agents + the conditional
-specialists below).** Unlike A and B, these MAY be told the intended
-approach — their job is to check it against how the thing is meant to
-be used.
-
-C1 — project-local API documentation and canonical samples:
-
-```
-For the dependencies this plan touches, surface the framework's
-official guidance and working code patterns. Find where this
-project's docs live — vendored docs folders, library README and
-examples under site-packages / node_modules / Pods, framework
-headers, generated type stubs — and fetch from the vendor's official
-docs site when no local copy exists.
-
-- What does the framework's canonical pattern for this problem look
-  like?
-- Where are working examples, in this project's dependencies or in
-  vendor sample repos?
-- What footguns does the documentation itself call out?
-
-Cite file:line for local sources, URL+section for fetched docs.
-```
-
-(For clu itself, stdlib-only — this agent is light, but still run it
-to confirm no new third-party dep is implied.)
-
-C2 — web prior art and community evidence (WebSearch + WebFetch):
-
-```
-How are others in this language / framework / domain solving this
-problem? Stack Overflow threads, GitHub issues on the relevant
-libraries, recent blog posts, conference talks.
-
-Vendor docs are routinely incomplete, or describe an intended
-contract that doesn't match shipped reality — independent
-corroboration is the entire point of this agent. Gotchas and
-performance cliffs are usually the UNDOCUMENTED part, which is
-exactly why a doc quote alone cannot close every question.
-
-Cite a URL for every finding. "I found nothing credible" is a valid
-and useful answer; padding is not.
-```
-
-**Boilerplate — append to EVERY team and specialist brief:**
+**Boilerplate — append to EVERY brief:**
 
 ```
 Researching for clu plan {slug}. Goal: {one-line goal}.
-You are NOT to invoke `/clu-plan` or `/plan`. Research only. Report
-in under 400 words.
-Cite file:line for local sources, URL+section for fetched ones. A
-claim you did not open a source for is reported as unverified, not as
-a finding.
-Diff size, file count, and implementation effort are not your inputs.
-Recommend what is correct.
+Scope contract (verbatim): {the five fields}.
+You are NOT to invoke `/clu-plan` or `/plan`. Research only. Report in
+under 400 words. Cite file:line for local sources, URL+section for
+fetched ones. A claim you did not open a source for is unverified, not
+a finding. A code comment is a claim by a past author, not evidence:
+ground findings in what the code DOES, and a comment the code
+contradicts is itself a finding. Diff size, file count, and effort are
+not your inputs. End with three lists — required for the requested
+outcome, safety prerequisites, adjacent cleanup.
 ```
 
-**Three framing questions to hold while designing the dispatch.**
-Everything below is scaffolding for these; answer them well and the
-rest mostly takes care of itself:
+The only files you may skip re-reading are ones you've *already read in
+this conversation* — cite them from that read instead of re-dispatching.
 
-1. **What's the shape of failure if the research is wrong?** Frame it
-   as a concrete falsifiable scenario (initial state, applied
-   conditions, expected vs. failing behavior). That scenario is the
-   load-test that lands at phase 1.
-2. **What finding would a generalist agent bury?** Whatever it is,
-   that's the brief for one specialist whose ONLY job is to surface it
-   as a primary finding — not a footnote under broader coverage.
-3. **How many genuinely distinct dimensions am I researching?** That's
-   your agent count beyond the three teams.
+#### Classify every finding before it becomes a row
 
-**Baseline agent count, then scale with research surface area — not
-plan size, not phase count:**
+Findings are evidence, not scope. Each recommendation is exactly one of:
 
-- **4 agents** for a plan that only creates new code: B1 + C1 + C2 +
-  any triggered conditional specialist. Team A is skipped because
-  there is no existing behavior to break.
-- **7 agents** for a plan that modifies existing code: A1–A3 + B1 +
-  C1 + C2, plus conditionals.
-- **+1–2** when the plan spans extra dimensions beyond those — e.g. a
-  schema bump wants migration + caller-impact specialists; a
-  notify-channel change wants delivery-semantics + config-merge. The
-  extra slots are for *role specialization*, not chasing the same
-  question harder.
-- **Stop adding agents** when the marginal one would re-cover another's
-  ground. Consolidation overhead grows with agent count; budget it.
+1. **DIRECT** — required by the requested outcome or a named acceptance
+   criterion.
+2. **PREREQUISITE** — without it, DIRECT work cannot compile, run,
+   migrate, or preserve its existing contract.
+3. **SAFETY** — excluding it causes a concrete correctness,
+   compatibility, ordering, persistence, or data-loss failure, named as
+   initial state → in-scope action → failing outcome.
+4. **ADJACENT** — useful cleanup or defect work whose exclusion neither
+   prevents the requested result nor is made unsafe by it.
 
-**The scale has a floor, and its trigger is observable — count the
-Sessions-index rows.** A single-phase plan (Sessions index with ONE
-row) collapses Team A to ONE agent carrying the A1+A2+A3 briefs
-concatenated, verbatim — 4 agents total. The floor compresses Team A
-only: no question is cut, and Team B's second agent plus the
-conditional specialists keep their own triggers.
+DIRECT, PREREQUISITE, and SAFETY become Sessions-index rows and
+sub-plans, each carrying its one-line `Scope trace` in the sub-plan's
+`## Produce`. ADJACENT goes to the master's `## Parking lot` with its
+evidence and never becomes a row without explicit operator expansion.
+"The larger refactor is possible" and "one definition would be cleaner"
+fail this test; admitted structural work is still drafted structurally
+correct. Two clu policies land here as classification outcomes, not as
+agents:
 
-**Effort is the cost control, not headcount.** Dispatch the teams at
-the session's effort; dispatch the conditional specialists at **low**
-— each answers one narrow forced-binary question against a trigger
-that already fired, and quality holds there. Trimming an agent cuts a
-question; lowering its effort does not.
+- **Do not create new duplication inside the approved scope** (source
+  only: never markdown, docs, skills, prompt templates, or config, where
+  parallel structure is a feature). When a new file is described as
+  "mirrors / like / similar to / same family as" an existing one, or a
+  same-suffix sibling already sits in the target dir, the investigator
+  is briefed to list the concrete duplication with `file:line`. Then:
+  reuse, extract the shared seam as its own row AHEAD of the new file —
+  `Scope trace: PREREQUISITE`, because the new file cannot preserve the
+  shared contract without it — or demonstrate the contracts differ, in
+  which case there is no row. Duplication outside the contract is
+  ADJACENT. Policy under Critical rules: "New file mirrors an existing
+  file? Refactor first by default".
+- **A peer-set exclusion is justified in Non-goals or folded in as
+  SAFETY.** When a Non-goal excludes some members of a peer set (op
+  types, endpoints, entities, a related file family) sharing state, a
+  queue, a cache, an ordering/FIFO contract, or an applied-token set with
+  the in-scope members, either write its one-sentence "why this asymmetry
+  is safe" invariant into Non-goals or fold them in as SAFETY. Policy
+  under Critical rules: "Justify Non-goal exclusions across peer sets".
 
-**Additional role splits when the plan's shape demands them**
-(illustrative, not prescriptive — these compose on top of the three
-teams, one sharp job per agent):
+#### Consolidate as ground truth
 
-- **Algorithmic / numerical:** math-and-formulas · per-tick inner-loop
-  specialist · integration-with-existing-system.
-- **LLM orchestration:** prompt-design and structured-output ·
-  caching-and-token-budget · evals-and-regression-fixtures.
-- **Backend:** schema-and-migration · API-contract-and-versioning ·
-  caching-and-invalidation · error-and-retry semantics.
-- **Cross-cutting refactor:** callers-and-impact · test-coverage ·
-  deprecation-path · integration-test-strategy.
-
-**Three conditional specialists force a binary decision at approval.**
-Check all three triggers against every plan; each is mandatory when
-its trigger fires:
-
-- **Reuse / refactor specialist** — MANDATORY when the plan adds a
-  NEW SOURCE file described as "mirrors / like / similar to / same
-  family as" an existing source file, OR a sibling with the same
-  suffix already exists in the target dir. Scope is SOURCE files only
-  — never markdown, docs, skill definitions, prompt templates, or
-  config: parallel structure in prose is a feature, and the code
-  thresholds below mean nothing for instructions. Brief it to read
-  both, list concrete duplication (blocks ≥30 lines, ≥3 near-verbatim
-  methods, shared chrome) with file:line, and recommend (a)
-  **refactor-first** (extract the shared base/helper as its OWN
-  phase, then build the new file on top in a later phase) or (b)
-  copy-and-defer. The policy default and override mechanics live
-  under Critical rules: "New file mirrors an existing file? Refactor
-  first by default" — in short, (a) wins and becomes the first row of
-  the Sessions index.
-
-- **Exclusion-safety specialist** — MANDATORY when a Non-goal will
-  exclude some members of a peer set (some op types, endpoints,
-  entities, files in a related family) that share state, a queue, a
-  cache, an ordering/FIFO contract, or an applied-token set with the
-  in-scope items. Brief it to list every dependency between the two
-  groups, walk realistic call sequences for race/ordering/stale-state
-  hazards (file:line), and recommend (a) **fold excluded into scope**
-  or (b) keep the exclusion with a one-sentence iron-clad invariant.
-  The policy default lives under Critical rules: "Justify Non-goal
-  exclusions across peer sets" — in short, (a) wins.
-
-- **Algorithmic / inner-loop specialist** — MANDATORY for plans that
-  cite a paper, GDC talk, engine docs, or a third-party primitive, or
-  implement physics / integrators / control loops / constraint
-  solvers. The four required questions are inlined under "Critical
-  rules" below — concentrate them in this agent's brief.
-
-**Skip-condition (narrow):** the teams still run even for a single
-small phase — Team A's new-code-only skip and the single-phase floor
-above are the only sanctioned reductions, and both compress headcount
-without cutting a question. The only files you may skip re-reading
-are ones you've *already read in this conversation* — cite them from
-that read instead of re-dispatching. You may not skip C1 or C2 on a
-"pure docs/config" basis.
-
-**Consolidate as ground truth.** Walk away with: the corrected
-understanding of the touched area — including what the change will
-BREAK (Team A), not only what exists; Team B's from-scratch shape,
-recorded even when the plan doesn't adopt it, so the approval
-conversation can see what was on the table; any forced binary
-decisions from the reuse / exclusion specialists, with the recommended
-option (baked into the draft as the default — see Step 3); and **no
-unverified claims** (full rule under Critical rules: "No research
-deferrals — verify or block", including the only two legitimate
-carve-outs and the membership test for what counts as empirical). An
-empirical unknown whose answer would change the Sessions-index row
-set is not a legitimate carve-out — that fork belonged to stage zero,
-and if research surfaced it late, settle it now by stage zero's
-routing and re-dispatch the affected teams. If research couldn't
-close a question, that's the signal Step 2 isn't done — finish it, or
-STOP and resolve it with the operator before drafting.
+Step 2 is done when every recommendation carries its class, every
+claim its citation (Critical rules: "No research deferrals — verify or
+block"), and no open question would change the row set — that is a
+stage-zero fork, not an empirical carve-out. Otherwise finish it, or
+STOP with the operator before drafting.
 
 ### Step 3: Draft all files in memory
 
@@ -486,12 +307,11 @@ ship.
   rules: "No research deferrals — verify or block"). Every claim in
   the master or a sub-plan is verified in Step 2 and cited with
   file:line / URL+section, or the plan isn't drafted.
-- **Bake forced binary decisions in as the recommended option.** If
-  the reuse specialist recommended a refactor-first split, draft the
-  Sessions index with that refactor as the first row. If the exclusion
-  specialist recommended folding excluded items in, draft them in
-  scope. The decision is still surfaced at approval (Step 4) so the
-  operator can override.
+- **Bake the classification in as the recommended option.** A
+  PREREQUISITE refactor row is drafted as the first row of the Sessions
+  index; a SAFETY fold-in is drafted in scope; ADJACENT stays in the
+  `## Parking lot`. Each such decision is still surfaced at approval
+  (Step 4) so the operator can override.
 
 #### Master template
 
@@ -514,6 +334,14 @@ is a follow-up to a recent incident, name the incident.>
   sharper question; do NOT draft phases yet. The master commits paths
   workers can't second-guess, so a wrong target here ships as wrong
   worker dispatch.>
+
+## Scope contract
+
+- **Requested outcome:** <the observable result or named cleanup asked for>
+- **Named semantic boundary:** <the behavior, abstraction, or duplicate family being changed>
+- **Explicit inclusions:** <entities or behaviors the operator named>
+- **Explicit exclusions:** <what the operator or spec placed out of scope>
+- **Intent class:** <bounded outcome | bounded consolidation | system-wide cleanup>
 
 ## Locked design decisions
 
@@ -582,9 +410,9 @@ conflicts across worktrees were the canonical failure (clu #50;
 ## Verification record
 
 _Written by Step 3b from the agents' reported counts, never from
-intention — one line per auditor. Filled example:_
+intention — one line per axis. Filled example:_
 
-- grounding: 14 claims checked, 2 fixed, 1 promoted, 0 refuted
+- grounding: 14 claims checked, 2 fixed, 1 promoted, 0 refuted, 0 uncheckable
 - executability: 9 acceptance items across 3 sub-plans checked, 1 fixed, 0 promoted
 - coherence: 6 cross-file restatements checked, 1 contradiction fixed
 
@@ -595,6 +423,14 @@ per cross-phase finding — a gotcha, a spike result, an API surprise, an
 assumption that turned out wrong — so a later phase doesn't rediscover
 it. Cite file:line. Plan-time decisions stay in Locked design decisions;
 this section is runtime-only: written by workers, read by every phase._
+
+## Parking lot
+
+_ADJACENT findings from Step 2, with their evidence. Never a
+Sessions-index row without explicit operator expansion._
+
+- <finding> — <file:line evidence> — <why it is ADJACENT, not
+  PREREQUISITE or SAFETY>
 ```
 
 The `## Sessions index` heading must be byte-exact — case-sensitive,
@@ -622,11 +458,12 @@ mid-phase and the worker halts; oversize is fine. Estimate honestly;
 a 4-hour phase tagged `1h` is a footgun. Shipped in lease-reliability
 (#57/#58).
 
-**The `## Verification record` section is inert to clu's parser by
-construction.** `parse_sessions_index` reads table rows only until the
-first blank line or `##` heading after them (plan_parser.py:48-61), so
-a section between the Sessions index and the Findings log is never
-scanned. Keep one invariant clean anyway: no line in the master — this
+**The `## Verification record`, `## Scope contract`, and `## Parking
+lot` sections are inert to clu's parser by construction.**
+`parse_sessions_index` reads table rows only until the first blank line
+or `##` heading after them (plan_parser.py:48-61), so no other section
+is ever scanned — the three were added on that same footing, and adding
+one costs the parser nothing. Keep one invariant clean anyway: no line in the master — this
 section included — may begin with the literal marker `Approval:`. That
 line-start form is the machine-wide draft gate's plan-detection
 trigger; the byte-exact `## Sessions index` exemption is checked
@@ -657,6 +494,9 @@ See `plans/<slug>.md`. Summary:
 - `<existing test file>` — <pattern to mirror>
 
 ## Produce
+
+- Scope trace: <DIRECT | PREREQUISITE | SAFETY> — <one line tying this
+  phase to the master's `## Scope contract`>
 
 1. **Failing tests first.** <Specific test file + test names.
    Describe the assertions concretely.>
@@ -700,212 +540,153 @@ See `plans/<slug>.md`. Summary:
 
 Every grounding rule the drafts obey — verify-or-block, sub-plan
 self-sufficiency, Non-goal asymmetry rationale — was self-certified by
-the same session that just wrote them, and a self-certified rule is
-the one that rots. This step is the adversarial read-back: three
-read-only auditors, dispatched over the IN-MEMORY drafts before the
-operator is asked to `ship`. Running it
-after presenting would invert it into the failure it prevents: the
-operator becomes the reviewer.
+the session that wrote them, and a self-certified rule is the one that
+rots. This step is the adversarial read-back over the IN-MEMORY drafts,
+before the operator is asked to `ship`.
 
 **Everything is pasted, nothing is read from disk.** The drafts exist
-only in memory until `ship` (Step 5), so every brief below receives
-the draft text VERBATIM in its prompt — the full master plus every
-sub-plan. An agent told to "read the plan file" would find nothing
-even if the mandate allowed early writes. The briefs are
-self-contained and carry none of `/plan`'s
-line-start dispatch-gate markers — clu-plan's dispatches stay
-invisible to the machine-wide plan-dispatch gate by design; carrying
-its markers would hard-couple clu authoring to `/plan`'s exact
-boilerplate wording.
+only in memory until `ship` (Step 5), so every brief receives the draft
+text VERBATIM in its prompt — the full master plus every sub-plan; an
+agent told to "read the plan file" would find nothing. The briefs are
+self-contained and marker-free (Step 2).
 
-**Dispatch all agents in a single message so they run in parallel.
-All are `subagent_type: "general-purpose"` — never `Explore`** (same
-mechanics as Step 2: Explore omits CLAUDE.md, and the grounding
-auditor's whole job is checking claims under the verify-or-block rule
-an Explore agent silently loses). The three auditors are READ-ONLY —
-they never edit anything; you apply every fix to the in-memory
-drafts. Their axes are disjoint and none can answer another's
-question, so never collapse them into one generic "review this plan"
-— that paraphrase is the degradation the split exists to prevent.
+**Default: one auditor**, covering all three axes in a single pass at
+**medium** effort, its prompt the three axis briefs below concatenated
+in order — grounding, executability, coherence — inside one wrapper
+with one closing counts line. **Split into three, one per axis, only
+when the plan changes persistence or wire in the sense Step 2 defines —
+a boundary crossed under a compatibility contract, or a stored,
+versioned representation — or a migration, a security boundary, or
+cross-module ownership.** Nothing else splits it, row count least of
+all: every clu plan is a Sessions index of rows and most have several,
+so a row-count trigger would mean the single auditor never fires. On a
+split, coherence runs at **low** (its evidence is the drafts' own text;
+it opens no source) and the other two at **medium**.
 
-**Effort is fixed per agent, and it is the dial to turn if this step
-feels expensive — never the agent count.** Coherence at **low** (its
-evidence is the drafts' own text; it opens no source). Grounding and
-executability at **medium** (mechanical checks — open the file, run
-the grep, match two lists — whose accuracy holds there). Dropping an
-agent deletes an axis no other agent covers; lowering effort deletes
-nothing.
+**Dispatch a split in one message. All auditors are `subagent_type:
+"general-purpose"` — never `Explore`** (same mechanics as Step 2) and
+READ-ONLY — they never edit anything; you apply every fix to the
+in-memory drafts. **They verify by EXECUTION, not plausibility** — open
+the file, run the grep, fetch the URL, quote what came back — with the
+one deliberate exception of coherence, whose evidence IS the drafts'
+text; an auditor reasoning about plausibility reproduces the drafting
+session's assumptions.
 
-**The auditors verify by EXECUTION, not plausibility** — with the one
-deliberate exception of coherence, whose evidence IS the drafts'
-text and which quotes both halves of every contradiction. For the
-other two, an auditor that reasons about whether a claim is plausible
-reproduces the drafting session's assumptions. The instruction is to
-RUN the check — open the file, run the grep, fetch the URL — and
-quote what came back.
-
-**1. Grounding auditor** (medium effort):
+**The brief — all three axis paragraphs for the default, one per
+auditor on a split:**
 
 ```
-Auditing the drafted clu plan {slug} for GROUNDING. Goal: {one-line
-goal}. The full master and every sub-plan are pasted below — they
-exist nowhere on disk, so the pasted text is the entire plan. Extract
-every EXISTENCE or BEHAVIOR claim about the codebase or an external
-system — file paths, symbol names, signatures, schema fields, config
-keys, version numbers, quoted behavior, file:line citations — from
-the master AND every sub-plan, and check each against the actual
-source this session. (Goals and Non-goals state intent, not fact —
-skip them. A file or symbol a sub-plan says it will CREATE does not
-exist yet and its absence is not a finding; a path or symbol the plan
-tells the worker to READ or MODIFY must exist now.) Search as though
-at least one claim does not resolve — reporting zero unresolved is a
-valid result, but only alongside the evidence below. Report a table:
-claim · where in the drafts · resolves? (yes / no / partially — with
-what the source actually says). Quote the CURRENT source verbatim at
-three or more cited locations, so the report proves you opened the
-files rather than echoing the drafts back. Separately list (i) every
-claim you could NOT check and why — a claim whose source you did not
-actually open goes here regardless of how plausible it reads;
-plausibility is not a resolution — and (ii) every
-existence-or-behavior claim carrying no citation at all. Also flag
-hedged phrasing ('should be', 'presumably', 'I believe'); any
-Failure-modes entry whose antecedent is statically checkable (an
-unlooked-up fact wearing risk's clothing); and any flat assertion
-about how a framework or external API behaves — that is a behavior
-claim and gets the same doc-quote-or-probe treatment as a claim
-anywhere else in the drafts.
-You are NOT to invoke `/clu-plan` or `/plan`, and NOT to edit any
-file. Cite file:line for local sources, URL+section for fetched ones.
-A claim you did not open a source for is reported as unverified, not
-as a finding. End with counts — e.g. 'checked 14 claims, 12 resolve,
-2 do not, 1 uncheckable, 1 uncited.' Keep prose under 400 words; the
-claims table and source quotes do not count toward that.
-The drafts follow: {master + every sub-plan, verbatim}
-```
+Auditing the drafted clu plan {slug}. Goal: {one-line goal}. Scope
+contract (verbatim): {the five fields}. The full master and every
+sub-plan are pasted below — they exist nowhere on disk, so the pasted
+text is the entire plan. You are NOT to invoke `/clu-plan` or `/plan`,
+and NOT to edit any file. Cite file:line for local sources, URL+section
+for fetched ones — the coherence axis alone opens no source. A claim you
+did not open a source for is unverified, not a finding. Under 400 words
+per axis you run; tables and quoted pairs don't count.
 
-**2. Executability auditor** (medium effort):
+GROUNDING — Extract every EXISTENCE or BEHAVIOR claim about the codebase or an
+external system — paths, symbols, signatures, schema fields, config
+keys, versions, quoted behavior, file:line citations — from the master
+AND every sub-plan, and check each against the actual source this
+session. (Goals and Non-goals state intent, not fact — but a negative
+existence claim inside one is a fact and gets checked. A file a
+sub-plan will CREATE need not exist; a path the plan tells the worker
+to READ or MODIFY must.) Search as though at least one claim does not
+resolve. Report a table: claim · where in the drafts · resolves? (yes /
+no / partially — with what the source actually says), and quote the
+CURRENT source verbatim at three or more cited locations, proving you
+opened the files. Separately list (i) claims you could NOT check and
+why — plausibility is not a resolution — and (ii) every
+existence-or-behavior claim with no citation at all. Flag hedged
+phrasing, any Failure-modes entry whose antecedent is statically
+checkable, and any flat assertion about how an external API behaves.
 
-```
-Auditing the drafted clu plan {slug} for EXECUTABILITY. Goal:
-{one-line goal}. The full master and every sub-plan are pasted below
-— they exist nowhere on disk. Each sub-plan is executed by a
-cold-context worker that reads ONLY that sub-plan plus the master;
-judge every sub-plan on that footing. Search as though at least one
-sub-plan cannot be executed standalone — reporting zero is valid only
-with the per-item accounting below. Answer each as a list, not prose:
-(a) COVERAGE — for each sub-plan, do its `## Produce` items (failing
-tests / implementation / acceptance) deliver the scope its
-Sessions-index row claims, and does every check under the numbered
-`3. **Acceptance.**` item verify something the Produce items build?
-Name any acceptance check nothing produces and any Produce item no
-check covers. (b) SET MISMATCH — files in the master's `## Files
-touched` appearing in no sub-plan's Produce items, and files a
-sub-plan edits that are missing from `## Files touched` or carry the
-wrong phase tag. (c) ORDERING — does any sub-plan depend on an output
-a LATER Sessions-index row produces? (d) SELF-SUFFICIENCY — for each
-sub-plan, using ONLY its own text plus the master, list every
-referent it needs in order to EXECUTE but neither defines nor names a
-source for: inputs, outputs, call sites, symbols. A pointer that
-names where the thing lives ('see the master', 'settled in phase 1')
-is not a gap — an unsourced referent is. Open every `## Read first`
-pointer and confirm it resolves: the file exists and the cited lines
-are about what the sub-plan says they are. (e) EXCLUSIONS — does
-every Non-goal excluding some members of a peer set carry its
-one-sentence why-the-asymmetry-is-safe rationale? (f) INHERITED
-DECISIONS — does the master record as settled (in Locked design
-decisions, or anywhere it treats a choice as made) any decision that
-changes what the operator sees or how the feature behaves, without
-citing an explicit operator sign-off? Name each. (g) FORMAT — every
-Sessions-index row's Effort cell parses (`Nh` / `Nmin`, decimals ok,
-ranges `N-Mh` / `N-Mmin`; `45m` and bare integers silently parse as
-no estimate and fall back to the default lease), and every phase id
-derived from the row's filename matches
+EXECUTABILITY — Each sub-plan is executed by a cold-context worker reading ONLY that
+sub-plan plus the master; judge each on that footing, searching as
+though one cannot run standalone. Answer as lists, not prose. (a)
+COVERAGE — do a sub-plan's `## Produce` items deliver the scope its
+Sessions-index row claims, and does every check under `3.
+**Acceptance.**` verify something they build? Name any acceptance check
+nothing produces and any Produce item no check covers. (b) SCOPE TRACE
+— is every row traceable to the Goal through its `Scope trace` and
+classifiable against the scope contract as DIRECT, PREREQUISITE, or
+SAFETY? Name any row that is none of the three, and any ADJACENT item
+that became a row instead of a Parking lot entry. (c) SET MISMATCH —
+files in `## Files touched` appearing in no sub-plan, and files a
+sub-plan edits that are absent from it or carry the wrong phase tag.
+(d) ORDERING — does a sub-plan depend on an output a LATER row
+produces? (e) SELF-SUFFICIENCY — using ONLY its own text plus the
+master, list every referent a sub-plan needs to EXECUTE but neither
+defines nor sources; a pointer naming where the thing lives is not a
+gap, an unsourced referent is. Open every `## Read first` pointer and
+confirm it resolves and the cited lines are about what the sub-plan
+says they are. (f) EXCLUSIONS — does every Non-goal excluding
+part of a peer set carry its one-sentence why-the-asymmetry-is-safe
+rationale? (g) INHERITED DECISIONS — does the master record as settled
+any decision changing what the operator sees or how the feature
+behaves, with no operator sign-off cited? (h) FORMAT — every Effort
+cell parses (`Nh` / `Nmin`, decimals ok, ranges `N-Mh` / `N-Mmin`;
+`45m` and bare integers silently fall back to the default lease), and
+every phase id derived from a row's filename matches
 `^[a-z0-9][a-z0-9_-]{0,63}$`.
-You are NOT to invoke `/clu-plan` or `/plan`, and NOT to edit any
-file. Cite file:line for local sources, URL+section for fetched ones.
-A claim you did not open a source for is reported as unverified, not
-as a finding. End with counts — e.g. 'checked 9 acceptance items
-across 3 sub-plans, 4 Read-first pointers, 6 Files-touched entries.'
-Report in under 400 words.
-The drafts follow: {master + every sub-plan, verbatim}
-```
 
-**3. Coherence auditor** (low effort):
+COHERENCE — Do not open a source file for this axis — another checks the drafts
+against the codebase. Check them against THEMSELVES: which two parts
+cannot both be true? Search as though they contradict themselves at
+least once. Report as a list, each entry naming BOTH locations and
+quoting both: (a) SUMMARY VS MECHANISM — a Locked design decision, a
+Goal line, or any stated rule whose scope is wider or narrower than
+what the sub-plans' Produce steps do. (b) UNREACHABLE OUTCOME — an
+acceptance check or Per-phase-done-checklist item the Produce items
+cannot satisfy. (c) SELF-VIOLATING SCOPE — a Produce item doing what a
+Non-goal or the scope contract's exclusions rule out. (d) SPLIT FACT —
+the same fact stated twice with different content, counts and line
+hints included. (e) UNVERIFIED CHARACTERIZATION — any sentence saying
+what the code or product DOES rather than where something lives; flag
+every one, even when its citation resolves.
 
-```
-Auditing the drafted clu plan {slug} for COHERENCE. Goal: {one-line
-goal}. The full master and every sub-plan are pasted below — they
-exist nowhere on disk. You are NOT checking the drafts against the
-codebase — another auditor does that, and you should not open a
-source file at all. You are checking the drafts against THEMSELVES:
-which two parts of this text cannot both be true? Search as though
-the drafts contradict themselves at least once — reporting zero is
-valid only with the accounting below. Report as a list, each entry
-naming BOTH locations and quoting both: (a) SUMMARY VS MECHANISM — a
-Locked design decision, a Goal line, or any stated rule whose scope
-is wider or narrower than what the sub-plans' Produce steps actually
-do; walk each stated rule against the steps. (b) UNREACHABLE OUTCOME
-— an acceptance check or Per-phase-done-checklist item the Produce
-items as written cannot satisfy. (c) SELF-VIOLATING SCOPE — a Produce
-item that does what a Non-goal excludes. (d) SPLIT FACT — the same
-fact stated in two places with different content (master vs sub-plan,
-or sub-plan vs sub-plan), including counts and line hints. (e)
-UNVERIFIED CHARACTERIZATION — any sentence describing what the code
-or product DOES, as opposed to where something lives; flag every one,
-even when its citation resolves perfectly — a correct file:line
-proves a symbol exists, never that a description of behavior is
-accurate.
-You are NOT to invoke `/clu-plan` or `/plan`, and NOT to edit any
-file. End with counts — e.g. 'checked 11 stated rules against their
-mechanisms, 4 characterizations, 6 cross-file restatements, 1
-contradiction.' Report in under 400 words; quoted pairs do not count
-toward that.
+End with counts for every axis you ran — checked, resolving, fixed,
+promoted, refuted, uncheckable.
 The drafts follow: {master + every sub-plan, verbatim}
 ```
 
 **One pass, blocking.** Dispatch once, fix what comes back once, then
 proceed to Step 4 — no second findings round, and never hand the
 operator the master plus a findings list to triage; that is the
-inversion this step exists to stop. Every fix is named in the record.
-A finding you cannot close cleanly in the single pass is PROMOTED: it
-goes to the operator at Step 4 as a forced binary decision, with the
-drafts edited to the auditor's reading as the default (same bake-in
-rule as the reuse and exclusion specialists). "The auditor was
-probably wrong" is not a close — refuting a finding means checking
-the source yourself and citing it in the record.
+inversion this step exists to stop. Every fix is named in the record. A
+finding you cannot close cleanly in the pass is PROMOTED: it goes to
+the operator at Step 4 as a forced binary, with the drafts edited to
+the auditor's reading as the default (same bake-in rule as a classified
+PREREQUISITE or SAFETY row). "The auditor was probably wrong" is not a
+close — refuting means checking the source yourself and citing it. A
+claim the auditor could not check is UNCHECKABLE — never a pass: close
+it yourself, pull the claim from scope, or promote it.
 
-Exactly two carve-outs exist, and each is a FIRST pass over work or
-text no agent saw — not a second round, so neither contradicts the
-rule:
+Exactly two carve-outs exist, each a FIRST pass over text no agent saw
+— not a second round, so neither contradicts the rule:
 
 1. **An auditor that cannot report counts did not run** — re-dispatch
    it. That re-runs a pass that never happened.
 2. **The Step 5 ship-guard**: a sub-plan the operator changed after
-   this pass gets the affected auditor re-run over the changed text
-   before files land on disk (see Step 5's preamble).
+   this pass gets the affected axis re-run over the changed text before
+   files land on disk (see Step 5's preamble).
 
 **A fix that introduces a construct appearing in neither the pre-audit
 draft nor the finding is a new mechanism** — untested design minted
-during the fix pass, which nothing in this step will re-read. It does
-not ship on the drafting session's say-so: restate it as a correction
-the finding actually supplies, or promote it to the operator at Step
-4. Classify every fix before writing the record; the record cannot
-tell a correction and a new mechanism apart for you.
+during a fix pass nothing here will re-read. Restate it as the
+correction the finding supplies, or promote it at Step 4.
 
-**Write the `## Verification record` into the in-memory master** —
-between `## Sessions index` and `## Findings log`; the master
-template above shows the format. One line per auditor with its
-reported counts. The record is written from the agents' REPORTED
-counts, never from intention: carry
-each count sentence in, don't restate it from memory. Fixed,
-promoted, and refuted findings are counted separately, so an
-all-refuted pass and a clean pass cannot look alike.
+**Write the `## Verification record` into the in-memory master**,
+between `## Sessions index` and `## Findings log` — one line per axis,
+from the agent's REPORTED counts and never from intention. Fixed,
+promoted, refuted, and uncheckable findings are counted separately, so
+an all-refuted pass and a clean pass cannot look alike.
 
-**Legacy drafts get the pass too.** A master about to be presented
-without a `## Verification record` — drafted before this step
-existed, or carried in from an earlier session — gets the full Step
-3b pass before presentation; the record's absence is not an
-exemption, it is the signal the pass never ran.
+**Legacy drafts get the pass too.** A master about to be presented with
+no `## Verification record` — drafted before this step existed, or
+carried in from an earlier session — gets the full pass first; the
+record's absence is not an exemption, it is the signal it never ran.
 
 ### Step 4: Present the master only and await `ship`
 
@@ -922,17 +703,13 @@ framing:
 > to see a specific sub-plan before shipping, name it and I'll expand
 > it inline.
 >
-> [If the reuse specialist surfaced a decision]
-> **Reuse decision baked in:** plan adopts a refactor-first split of
-> `<duplicated surface>` (now the first row of the Sessions index)
-> based on `<file:line>` evidence. Say so if you'd prefer
-> copy-and-defer.
->
-> [If the exclusion specialist surfaced a decision]
-> **Exclusion decision baked in:** plan folds `<excluded items>` into
-> scope based on `<file:line>` dependency on `<included items>`. To
-> keep the exclusion, give me the one-sentence invariant that makes it
-> safe.
+> [If the classification admitted a PREREQUISITE or SAFETY row]
+> **Scope decision baked in:** plan adds `<the PREREQUISITE refactor or
+> SAFETY fold-in>` as `<its Sessions-index row>` on `<file:line>`
+> evidence, and parks `<the ADJACENT items>` in `## Parking lot`. Say
+> so if you'd rather defer the row — to keep a peer-set exclusion, give
+> me the one-sentence invariant that makes it safe — or expand scope to
+> a parked item.
 >
 > [If Step 3b promoted a finding]
 > **Verification finding needs your call:** <what the auditor found>.
@@ -940,9 +717,8 @@ framing:
 > you want it the other way, say so and I'll restructure.
 
 Then **wait**. Do not write to disk. Silence is not approval. If the
-operator picks copy-and-defer for a reuse decision, record the
-deferred refactor in the master's Non-goals (with the follow-up) before
-shipping.
+operator defers a baked-in PREREQUISITE row, record the deferred work
+in the master's Non-goals (with the follow-up) before shipping.
 
 Sub-plans are intentionally NOT dumped in chat by default. The design
 judgment lives in the master (locked decisions, non-goals, Sessions
@@ -964,9 +740,9 @@ When the operator says `ship` (or equivalent):
 **Ship-guard first — re-verify anything that changed after the Step
 3b pass.** If the operator's Step 4 edits touched any sub-plan
 (directly, or via a locked-decision change propagated into one), the
-affected auditor re-runs over the changed text BEFORE any file lands
+affected axis re-runs over the changed text BEFORE any file lands
 on disk, and the `## Verification record` is refreshed from its
-reported counts. This is Step 3b's third carve-out — a first pass
+reported counts. This is Step 3b's second carve-out — a first pass
 over text no agent saw, not a second findings round. Unchanged drafts
 re-run nothing.
 
@@ -1124,25 +900,23 @@ heard of the plan.)
 - **New file mirrors an existing file? Refactor first by default.**
   When the plan adds a file described as "mirrors / like / similar to
   / same family as" an existing one — or a same-suffix sibling already
-  exists in the target dir — the reuse specialist (Step 2) is
-  mandatory and its refactor-first recommendation is presumed
-  correct unless the operator overrides at approval. The refactor
-  becomes the first row of the Sessions index; the new file is a
-  later row.
-  Copy-and-defer requires an explicit operator override, recorded in
-  the master's Non-goals — not a passive default that leaves
-  duplication for `/code-review` after parallel worktrees have already
-  forked it.
+  exists in the target dir — refactor-first is presumed correct unless
+  the operator overrides at approval: the extraction becomes the first
+  row of the Sessions index (a PREREQUISITE row, per Step 2's
+  classification) and the new file is a later row. Copy-and-defer
+  requires an explicit operator override, recorded in the master's
+  Non-goals — not a passive default that leaves duplication for
+  `/code-review` after parallel worktrees have already forked it.
 
 - **Justify Non-goal exclusions across peer sets.** When a Non-goal
   excludes some members of a peer set and includes others, each
   exclusion needs a one-sentence "why this asymmetry is safe" rationale
   in the Non-goals section. If you can't write it, fold the excluded
-  items into scope or restructure to avoid the asymmetry. The
-  exclusion-safety specialist (Step 2) surfaces this as a forced binary
-  decision at approval; trust its default-include recommendation absent
-  an iron-clad invariant. Across worktrees the asymmetry auto-merges
-  silently (project CLAUDE.md: "Non-goals are claims that need proof").
+  items into scope or restructure to avoid the asymmetry. Step 2's
+  classification folds them in as SAFETY absent an iron-clad invariant,
+  and the call is surfaced at approval. Across worktrees the asymmetry
+  auto-merges silently (project CLAUDE.md: "Non-goals are claims that
+  need proof").
 
 - **Cross-phase findings flow through the master's `## Findings log`.**
   A worker that discovers a gotcha, spike result, or wrong assumption a
@@ -1169,7 +943,8 @@ heard of the plan.)
   only things research legitimately can't close are (a) genuine
   operator decisions (surfaced at approval, Step 4) and (b) empirical/
   runtime unknowns that truly need a running app or live system (the
-  master's Diagnosis falsifiable test or the algorithmic load-test),
+  master's Diagnosis falsifiable test or the algorithm row's landed
+  test, Step 2),
   never Locked-decisions facts. **(b) has a membership test — apply
   it, don't self-certify into it:** a question is empirical ONLY if a
   Read / grep / doc-fetch *this session* genuinely can't close it. If
@@ -1196,28 +971,6 @@ heard of the plan.)
   question). Files-read alone doesn't ground a diagnosis; "I disabled
   X and the symptom didn't change" does.
 
-- **For ALGORITHMIC plans** (signals: cites a paper, uses a constraint
-  solver, implements physics/integrator/control loop), the
-  inner-loop specialist (Step 2) is mandatory BEFORE drafting, and its
-  brief MUST require these four questions answered:
-  1. **What does the canonical implementation do INSIDE the per-tick /
-     per-step inner loop, beyond the formula on the page?** Iteration
-     counts, regularization, stabilization terms, accumulator resets,
-     warm-start clamps, convergence tolerance.
-  2. **What fails if we ship just the formula without the surrounding
-     solver structure?** Under sustained load (gravity, friction,
-     accumulated error) does it drift / diverge / oscillate? Quote the
-     failure mode concretely.
-  3. **What's the minimum executable test that catches a naive
-     implementation?** Exact scenario — initial state, applied forces,
-     horizon, expected vs. failing behavior. This becomes the first
-     thing validated in phase 1 (land it as phase 1's first commit; if
-     it can only run in phase 2, say so and make it phase 2's first
-     step). If it fails when it lands, the research was incomplete —
-     return to Step 2, don't tune past it.
-  4. **What load-bearing details exist in the engine source that are
-     absent from the API docs?** Default iteration counts, hardcoded
-     thresholds, internal stabilization passes.
 
 ### Sequential queue execution requires waiting
 
@@ -1278,6 +1031,14 @@ Two issues that batch cleanly because both touch
 `server/auth.py` and neither introduces new module-level deps.
 Smallest-first.
 
+## Scope contract
+
+- **Requested outcome:** #100 session timeout + #101 token rotation, both in `server/auth.py`
+- **Named semantic boundary:** session validity and token lifetime
+- **Explicit inclusions:** `validate_session`, the `Session` dataclass, `/auth/refresh`
+- **Explicit exclusions:** the bcrypt → argon2 hash migration; an admin timeout override
+- **Intent class:** bounded outcome
+
 ## Locked design decisions
 
 ### Phase 1 — #100 (session timeout)
@@ -1316,13 +1077,22 @@ Smallest-first.
 
 ## Verification record
 
-- grounding: 11 claims checked, 1 fixed, 0 promoted, 0 refuted
-- executability: 6 acceptance items across 2 sub-plans checked, 0 fixed, 0 promoted
-- coherence: 4 cross-file restatements checked, 0 contradictions
+_Split three ways — `/auth/refresh` answering 401 to clients is a
+security boundary (Step 2's table):_
+
+- grounding: 11 claims checked, 1 fixed, 0 promoted, 0 refuted, 0 uncheckable
+- executability: 6 acceptance items across 2 sub-plans, 0 fixed
+- coherence: 4 cross-file restatements, 0 contradictions
 
 ## Findings log
 
 _(empty at plan time — workers append cross-phase findings as phases run)_
+
+## Parking lot
+
+- `validate_session` and `refresh_token` duplicate their expiry math —
+  `server/auth.py:88,141`. ADJACENT: neither phase's outcome needs the
+  extraction and neither is made unsafe without it.
 ```
 
 Why two phases and not one combined commit? Each phase closes an

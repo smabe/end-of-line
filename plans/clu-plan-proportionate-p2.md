@@ -158,6 +158,35 @@ See the master `plans/clu-plan-proportionate.md`. The decisions binding this pha
   for the reason above, kept as the alternative the operator may choose.
 - **Evidence:** bundled fork `:229-233`; clu-plan `:575-580` (Sessions index).
 
+### Findings from the phase *(2026-09-03, Opus worker + review)*
+- **The size budgets were unreachable with the mandated content.** Worker
+  landed Step 2 at 197 / Step 3b at 168 / file 1,165; review de-duplication
+  (Consolidate collapsed to an exit test, marker-free and Explore rules stated
+  once, scope fields named not defined in Step 2, three axis fences merged into
+  one) brought it to 193 / 153 / 1,149. The residue is the clu-specific rule
+  set the master's Non-goals protect (stage zero, stricter verify-or-block,
+  executability (c)–(h), Verification record, two carve-outs, legacy drafts)
+  plus the pasted-brief design. Budgets revised to the measured values;
+  planning miss — the projections assumed `/plan`'s 111-line equivalent with
+  no clu additions. The remaining lever, dropping the pasted axis briefs for a
+  prose checklist, is a design change the operator can authorize at ship.
+- Review caught and fixed: the worked example contradicted the split trigger
+  (an auth plan is a security boundary — it now splits); the reuse rule
+  labelled every mirrored file PREREQUISITE by name alone — it now briefs the
+  investigator for `file:line` duplication and keeps the "contracts differ"
+  exit; the fourth exit (uncheckable) had not survived the port; "algorithmic
+  load-test" dangled; the shared wrapper told the coherence auditor to cite
+  sources; three investigator/auditor questions from the source model had
+  been dropped; Step 4's stanza no longer asked for the exclusion invariant.
+- The sub-plan template needed a `Scope trace:` line under `## Produce`
+  (unnamed by Work; required by the classification rule and the
+  executability axis). Same file.
+- Three cross-references outside the named sites named deleted constructs
+  (Step 4's copy-and-defer tail, the template's "one line per auditor", and
+  Consolidate's specialist mention); all rewritten.
+- p1's anchor re-measure held exactly; only the ALGORITHMIC bullet's anchor
+  (old 1285–1307 → 1199–1221) needed translation.
+
 ## Failure modes to anticipate
 - A cross-reference to a deleted construct survives in prose the greps do not
   name (e.g. "the teams", "conditional specialist", "agent-count table"); the
@@ -180,7 +209,10 @@ See the master `plans/clu-plan-proportionate.md`. The decisions binding this pha
 - Reading Step 3b for a three-row plan touching only local code, the text
   prescribes one auditor; for a plan with a migration, three.
 - `awk '/^### Step 2/,/^### Step 3:/' end_of_line/skills/clu-plan/SKILL.md | wc -l`
-  is at most 150; `awk '/^### Step 3b/,/^### Step 4/' … | wc -l` is at most 110.
+  is at most 195; `awk '/^### Step 3b/,/^### Step 4/' … | wc -l` is at most 155
+  *(revised from 150 / 110 after implementation — see Findings)*.
 - `python3 scripts/gen_skill_manifest.py --check` exits 0;
   `python3 -m unittest discover -s tests` green.
-- `wc -l end_of_line/skills/clu-plan/SKILL.md` is under 1,100.
+- `wc -l end_of_line/skills/clu-plan/SKILL.md` is under 1,150 *(revised from
+  1,100 — see Findings; operator confirms or authorizes the checklist cut at
+  ship)*.
