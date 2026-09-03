@@ -2,6 +2,7 @@
 
 ## Status
 **Approval: APPROVED 2026-09-03**
+**Shipped 2026-09-03 — commit `ce4c407`; archived here per this repo's `plans/archive/<slug>/` layout.**
 **Authored at: 6026a0b64a9d4ccaf6f49f55688a94e24534e429**
 Verification pass 2026-09-03 (one auditor, three axes) — grounding: 40 claims,
 30 resolve, 8 partial, 2 no, 0 unchecked · executability: 7/7 Done criteria
@@ -253,14 +254,17 @@ clu-authored.
   with Goal / Files-to-touch / Failure-modes / Done-criteria sections" — false
   since the `db298c2` resync (multi-phase plans shard; sections are Goal /
   Scope contract / Work / Done criteria). One-line doc fix, ADJACENT: excluded
-  by the scope contract's docs exclusion.
+  by the scope contract's docs exclusion. **Ship disposition:** folded into
+  the clu-plan port plan, which touches the neighbouring README line for
+  `/clu-plan` anyway.
 - ~~`plans/bundled-plan-sync.md` never archived~~ — promoted to SAFETY by
   review and archived in this change (see Spec check).
 - `clu install-skill --only <vendored>` writes through a symlinked skill
   directory with only a warning (`cli.py:2682-2687`), while `skill_sync.repair`
   refuses the same target (`skill_sync.py:110-120`). Inconsistent, and the
   reason a real install is a Non-goal here. Code change in excluded
-  `cli.py`, ADJACENT.
+  `cli.py`, ADJACENT. **Ship disposition:** filed as #124.
 - `clu-plan/SKILL.md` Step 2 / Step 3b still prescribe the retired fixed
   fleets (4–7 research agents, three fixed auditors). Follow-on plan, per the
-  scope contract's explicit exclusion.
+  scope contract's explicit exclusion. **Ship disposition:** scoped next as
+  `/plan clu-plan-proportionate` (with #101).
