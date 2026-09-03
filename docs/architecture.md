@@ -686,7 +686,7 @@ from `.orchestrator.json` `dispatch.ship_mode` (default `direct`):
 
 - **direct**: validate → merge worker branch into main (FF-first;
   fall back to `--no-ff --no-edit` merge-commit) → push origin
-  main + branch → trigger an immediate tick so `auto_archive_rule`
+  main (the branch only under `keep_remote_branches: true`) → trigger an immediate tick so `auto_archive_rule`
   fires without waiting for cron.
 - **as_pr**: validate → push branch with `--set-upstream` →
   `gh pr create` → stamp `state.ship_pending`. The supervisor's

@@ -1049,95 +1049,9 @@ re-run nothing.
    not redundant: `--operator` is host-wide wedge surfacing,
    `--task-list` is per-plan execution progress.
 
-8. **Tear down the Monitor when the plan completes.** The single
-   teardown trigger is `TASK_UPDATE task=<slug> status=completed`
-   with NO `parent=` field — that's the whole-plan completion event
-   (emitted on `EVENT_PLAN_COMPLETED`), not a phase event. When that
-   line arrives, call `TaskStop` on the Monitor's task_id. Without
-   teardown the watch is a zombie stream that survives `/clear`
-   (because of `persistent: True`) and pollutes future sessions
-   with leftover monitors. Don't tear down on `status=in_progress
-   msg="paused"` — paused plans can be resumed, and you'd lose the
-   live feed for the rest of the run. Defensive: `clu watch`
-   processes already running at session start are NOT all leftovers
-   — concurrent sessions arm their own watches, and killing theirs
-   severs a live feed they won't know to re-arm (observed
-   2026-06-12: a second session's startup killed a healthy per-plan
-   watch mid-plan). Decide by process-tree ownership before
-   touching anything:
-   - Ancestor `claude` process alive and YOURS (walk up from your
-     shell's `$PPID` — your Bash calls are children of your own
-     `claude` pid) → your own post-`/clear` zombie. You can't
-     `TaskStop` it (task_ids don't survive `/clear`), so kill the
-     PID.
-   - Ancestor `claude` process alive but NOT yours → a concurrent
-     session owns it. Leave it running.
-   - Orphaned (PPID 1 / parent chain dead) → crash leftover; kill
-     the PID. Normal session end reaps its own monitors, so
-     orphans only come from harness crashes.
-
-### Reacting to task-list protocol notifications
-
-**First, check you have the tools.** `TaskCreate` / `TaskUpdate` are
-not in the default toolset on Opus 4.8, Sonnet 5, Fable 5, Mythos 5,
-and newer models (Claude Code 2.1.233). If they aren't available,
-say so once — "task tools are off on this model; set
-`CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in `~/.claude/settings.json` and
-restart to get the task tree" — then treat the protocol lines as
-plain text for the rest of the run: surface blockers, halts, and
-plan completion to the operator directly instead of dropping them.
-Never leave the stream unhandled because the UI is missing.
-
-With `--task-list`, the Monitor stream emits two line shapes:
-
-- `TASK_CREATE task=<id> [parent=<slug>] status=pending` —
-  bootstrap lines, one per plan + phase, arrive together within
-  ~200ms at startup. The parent line (plan itself, `task=<slug>`,
-  no `/phase`) has NO `parent=` field. Child lines
-  (`task=<slug>/<phase>`) always carry `parent=<slug>`.
-- `TASK_UPDATE task=<id> [parent=<slug>] status=<state> msg="<one-liner>"` —
-  fired as state transitions happen. `<state>` is one of
-  `pending` / `in_progress` / `completed`. `parent=` is present
-  on phase-scoped events and absent on plan-scoped events
-  (`plan_completed`, `paused`, `resumed`).
-
-**On the bootstrap batch (TASK_CREATE lines):** call `TaskCreate`
-once with all matching tasks, ALL `status=pending`. The TaskCreate
-API is flat — there's no `parent_id` field — so signal the
-hierarchy visually in each child's `subject`:
-
-- Parent (`task=<slug>`, no `parent=`): `subject = <slug>`.
-- Child (`task=<slug>/<phase>`, with `parent=<slug>`):
-  `subject = "└ <phase>"` — that's a U+2514 box-drawing
-  character, single ASCII space, then the phase id. Lock this
-  glyph verbatim so every plan renders the same tree.
-
-**On each TASK_UPDATE:** call `TaskUpdate` matching by `task=`
-(the task_id). **Do NOT re-set `subject`** — only update
-`status` and `description` / `activeForm` to the `msg` content.
-Re-setting the subject would either churn the row text or strip
-the `└ ` glyph mid-stream and visually un-nest the tree. The
-`msg` field carries the human-readable transition reason
-(e.g. `"BLOCKED b-12 — should I proceed with X?"` or
-`"HALTED (max attempts on foundation)"`) — surface significant
-msgs to the operator via PushNotification when the user would
-want to act now (halts, blockers).
-
-**Out-of-order arrivals:** if a `TASK_UPDATE` arrives for a
-task_id you haven't seen a `TASK_CREATE` for (race condition,
-rare), buffer it ~1s and retry. If still no matching task,
-create it on-the-fly with the update's status — apply the
-same nesting convention: if the line carries `parent=<slug>`,
-prefix the subject with `└ ` and the phase id.
-
-**Non-`TASK_*` lines:** the snapshot baseline (`[snapshot] slug:
-status, active=...`) and any text-mode lines that leak through
-are operator-context only — ignore in the TaskCreate flow.
-
-If the operator hasn't installed the new skill content yet
-(`clu install-skill --force --only clu-plan`), the auto-arm
-reverts to text mode and notifications won't have the protocol
-prefix — fall back to free-text interpretation.
+8. **Teardown and protocol reactions** — see `/clu-monitor`, section
+   "Live in-session feed", whose two subsections own reacting to
+   `--task-list` lines and tearing the Monitor down.
 
 If the operator only wants the files authored (not queued yet), stop
 after step 1. Don't run `clu init` without explicit operator intent.
@@ -1327,9 +1241,8 @@ overlap is foreseeable.
 
 1. Author + commit + push plan files for both A and B.
 2. `clu init` only A; when the worker reaches DONE, the operator runs
-   `clu ship --plan A --yes` (or just `clu ship --plan A` to preview
-   first). Mode comes from `.orchestrator.json`'s `dispatch.ship_mode`
-   (default `direct`; `as_pr` opens a GitHub PR instead).
+   `clu ship --plan A --yes` (modes and validation outcomes: see
+   "Post-worker integration" below).
 3. After `clu ship` lands A on origin/main, `auto_archive_rule` cleans
    up A's worktree on the next tick; `clu init` B off post-merge main.
 4. (Optional) `clu queue add` B at step 3 if you want supervisor
@@ -1349,68 +1262,9 @@ salvaged into a one-phase recovery plan.
 
 ### Post-worker integration: `clu ship`
 
-Once a plan reaches `STATUS_DONE`, the operator lands it on main
-with **`clu ship`** — one verb, one approval. Two modes; the
-project's `.orchestrator.json` `dispatch.ship_mode` picks the default:
-
-- **`ship_mode: "direct"`** (default): `clu ship --plan X --yes`
-  validates, checks out main, merges (FF-first
-  then merge-commit fallback), pushes origin main, and triggers an
-  immediate tick so `auto_archive_rule` cleans up the worktree
-  without waiting for cron. The feature branch is NOT pushed to
-  origin (main carries the work; archive drops the local branch
-  shortly after). `keep_remote_branches: true` in
-  `.orchestrator.json` makes ship push the branch alongside main AND
-  stops archive from deleting any remote `clu/<plan>` ref — relevant
-  mainly to `as_pr` runs, where the PR branch lives on origin and
-  archive otherwise runs `git push origin --delete` once it merges.
-- **`ship_mode: "as_pr"`**: `clu ship --plan X --yes` opens a
-  GitHub PR (via `gh pr create`) with the plan body as the PR body,
-  stamps `state.ship_pending`, and exits. The operator clicks
-  merge on GitHub; `auto_archive_rule` picks up cleanup when
-  origin/main advances. Use when CI != local suite (iOS,
-  heavyweight CI) or when the operator wants async approval.
-
-Batch form: `clu ship --all-done --yes` ships every DONE plan with
-an unmerged branch in one invocation. Per-plan failures are logged
-and don't halt the batch.
-
-Preview form: drop `--yes` to see the action list without applying.
-Validate-only form: `--check`.
-
-**What "validates" means.** The mergeability check is `git merge-tree
---write-tree` chained through `commit-tree` — plumbing that creates no
-commit, fires no git hook, and checks nothing out. A scratch worktree
-appears only when `test_command` is configured, to run the suite in.
-Do not describe or diagnose it as a real merge in a throwaway
-worktree; it stopped being one, and the old shape is why a repo with a
-commit gate used to see every batch reported as a conflict with zero
-conflicting files. Four outcomes: `clean`, `textual_conflict`,
-`suite_failed`, and `merge_error` (the merge could not be evaluated at
-all — a bad ref, unrelated histories — for which no merge-resolve
-follow-up plan is written, because there is no conflict to resolve).
-
-**In a repo whose commit hooks gate code review**, the real merge into
-main during a direct ship can be refused. `clu ship` names that
-specifically: exit `12` (`REVIEW_GATE_REFUSED`), the half-finished
-merge aborted, the remedy in the message, and a `--all-done` batch
-stopped rather than cascading. `clu ship --plan X --direct --yes
---approved` is the operator pre-approving that one merge — it arms the
-gate's own single-use marker rather than skipping any hook, is typed
-per ship, and is refused in `as_pr` mode. Never suggest `--no-verify`.
-
-Flag overrides config: `clu ship --plan X --as-pr --yes` (or
-`--direct --yes`) forces a mode for one-off ships.
-
-When a plan hits DONE, the supervisor emits `KIND_READY_TO_SHIP`
-to the inbox with the exact copy-paste command — operators get a
-one-line surface in the channel they already watch (iMessage,
-Discord, clu-watch).
-
-**Do NOT use `clu integrate`** — it's now a stderr-warning
-deprecation alias for `clu validate` (which is the dry-validate
-path `clu ship --check` uses). The verb 'integrate' never updated
-main; the rename was the canonical clu-ship.md cleanup.
+`clu ship` modes, validation outcomes, and the gated-repo flow are
+documented in `docs/operations.md`, section "`clu ship` — post-worker
+integration".
 
 ## Worked example
 

@@ -1221,8 +1221,22 @@ for what that looks like and how `--approved` lands it.
 
 | Mode | What happens on `--yes` |
 |---|---|
-| `direct` | validate → checkout main → FF-first merge (merge-commit fallback) → push origin main + branch → trigger immediate tick |
+| `direct` | validate → checkout main → FF-first merge (merge-commit fallback) → push `origin main` (the feature branch is pushed only under `keep_remote_branches: true`) → trigger immediate tick |
 | `as_pr`  | validate → push branch with `--set-upstream` → `gh pr create` → stamp `state.ship_pending`; cleanup runs when GitHub merges the PR and the next fetch bumps `origin/main` |
+
+Pick `as_pr` when CI is not the local suite (iOS, heavyweight CI) or when
+the operator wants asynchronous approval; `direct` otherwise.
+
+**What "validates" means.** Validation has four outcomes: `clean`,
+`textual_conflict`, `suite_failed`, and `merge_error` — the last meaning
+the merge could not be evaluated at all (a bad ref, unrelated histories),
+for which no merge-resolve follow-up plan is written, because there is no
+conflict to resolve.
+
+Do not describe or diagnose validation as a real merge in a throwaway
+worktree; it is git plumbing (see "Configuring `test_command`" below),
+and the old worktree shape is why a repo with a commit gate used to see
+every batch reported as a conflict with zero conflicting files.
 
 The supervisor's `ready_to_ship_rule` emits `KIND_READY_TO_SHIP` into
 the inbox when DONE plans exist with unmerged branches; the body
@@ -1986,8 +2000,9 @@ TASK_UPDATE task=<slug> status=completed
 - `task=<slug>/<phase_id>` (with `/phase`) is a child task — the
   `parent=<slug>` field is **always present** so the agent can render
   visual nesting. Claude Code's TaskCreate UI is flat (no `parent_id`
-  field), so `/clu-plan` SKILL.md instructs the agent to prefix child
-  subjects with `└ ` (U+2514 + space) to render the tree.
+  field), so `/clu-monitor` SKILL.md — section "Reacting to task-list
+  protocol notifications" — has the agent prefix child subjects with
+  `└ ` (U+2514 + space) to render the tree.
 - `msg` is double-quote-delimited; inner `"` and `\` are escaped. Max
   100 chars (truncated with ellipsis).
 

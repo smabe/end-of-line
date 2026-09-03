@@ -87,8 +87,9 @@ BLOCKER_REPLY_INSTRUCTION = (
     "blocker's `--blocker <q-N>` — never guess.\n"
 )
 
-# Compressed from /clu-plan SKILL.md "Reacting to task-list protocol
-# notifications". Emitted only when active plans are detected.
+# Compressed from /clu-monitor SKILL.md "Live in-session feed" (the tool
+# fallback + "Reacting to task-list protocol notifications"). Emitted only
+# when active plans are detected.
 TASK_LIST_PROTOCOL_INSTRUCTION = (
     "## clu task-list protocol\n\n"
     "If `TaskCreate` / `TaskUpdate` are unavailable (not in the default "

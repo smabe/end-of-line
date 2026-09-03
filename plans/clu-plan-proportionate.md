@@ -46,10 +46,22 @@ integrate` 1410, ops Task-list mode 1934–2051 and "Claude usage" 2035–2051,
 bundled fork step 6 `:224`, brief contract `:753-870`, abe-skills `:52-165`,
 test file 31 lines, `--task-list` occurrence claim, fallback-site count).
 0 refuted · 1 promoted (audit-split trigger) · 0 uncheckable.
-NEXT: p1 — read `plans/clu-plan-proportionate-p1.md` FIRST. Binding decisions:
-protocol reactions and teardown go to `/clu-monitor`, the `clu ship` runbook
-goes to `docs/operations.md`, the queue-shape guidance stays in clu-plan, and
-the test pins move with the content (test first).
+p1 SHIPPED 2026-09-03 (commit recorded on the ship line below).
+**Spec check at p1** — 7/7 Work items evidenced · 1 unclaimed file claimed:
+`docs/architecture.md:688` (the same push-branch claim the phase corrects in
+operations.md; planning miss, added to Files touched).
+**Downstream sweep at p1** — opened `plans/clu-plan-proportionate-p2.md`: its
+line anchors below 1052 are unchanged; Critical rules now start at clu-plan
+`:1069` (was 1155), "New file mirrors" at `:1124` (was 1210), "Sequential queue
+execution" at `:1222` (was 1308), `## Worked example` at `:1270` (was 1415).
+p2's locked decision already orders a re-measure; anchors annotated in place.
+`code:` no guard, clamp, or fallback in shipped source was built for anything
+p1 pinned — p1 moved prose only.
+NEXT: p2 — read `plans/clu-plan-proportionate-p2.md` FIRST. Binding decisions:
+scope contract + admission classes come with the router; the audit split
+triggers on named risk only (row count excluded, operator-approved); the single
+auditor's prompt is the three axis briefs concatenated at medium effort; Step 2
+≤ 150 lines, Step 3b ≤ 110.
 
 ## Goal
 Bring `/clu-plan` onto the research and audit model the operator's `/plan` now
@@ -129,6 +141,8 @@ detail) to `/clu-monitor` and `docs/operations.md`, leaving pointers.
   clu-monitor; the arming pin stays on clu-plan.
 - `end_of_line/hooks/clu_session_start.py` — p1 — comment at `:90-91` only.
 - `README.md` — p1 — line 75 rewritten for the current bundled `/plan`.
+- `docs/architecture.md` — p1 — `:688` push-branch claim corrected (added
+  during p1; planning miss).
 - `end_of_line/skills_manifest.json` — p1, p2 — regenerated after each phase's
   skill edits.
 

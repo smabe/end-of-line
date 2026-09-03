@@ -96,6 +96,9 @@ See the master `plans/clu-plan-proportionate.md`. The decisions binding this pha
   master); still does not produce the Sessions-index format clu needs, so
   clu-dispatched plans use `/clu-plan`. One line, same bullet shape as `:76`,
   without the words "single file" or "Files-to-touch".
+- `docs/architecture.md` — `:688`: the direct-ship bullet's "push origin main
+  + branch" corrected the same way as operations.md `:1224` *(added during
+  the phase — planning miss surfaced by review)*.
 - `end_of_line/skills_manifest.json` — regenerate last with
   `python3 scripts/gen_skill_manifest.py`; expect one added digest each under
   `clu-plan` and `clu-monitor`.
@@ -111,6 +114,31 @@ See the master `plans/clu-plan-proportionate.md`. The decisions binding this pha
   it — rejected: a skill instructing a session should not route the session
   into a 2,700-line ops doc for its reaction rules.
 - **Evidence:** `clu-monitor/SKILL.md:213-239`; `docs/operations.md:1934-2051`.
+
+### Findings from the phase *(2026-09-03, Opus worker + review)*
+- `clu integrate` was already stated twice in operations.md (`:1196-1199`
+  blockquote, `:2700` verb table); the runbook's deprecation sentence was not
+  re-added. The master's grep criterion is satisfied by the pre-existing sites.
+- clu-plan's old 1381–1391 was two halves: the merge-tree mechanism (already at
+  operations.md "Configuring `test_command`") and the "not a real merge in a
+  throwaway worktree" diagnostic, which existed nowhere else and now lives
+  under the mode table with a pointer to the plumbing.
+- The `as_pr` when-to-use guidance ("CI is not the local suite, or async
+  approval") had no surviving home after the move; one sentence added under
+  the mode table. The shard's drop list missed it.
+- The locked edit `--only clu-plan` → `--only clu-monitor` was WRONG: the
+  text-mode auto-arm comes from a stale clu-plan step 7, so the fallback keeps
+  `--only clu-plan` and names clu-plan's auto-arm explicitly.
+- The prescribed lead-in duplicated the moved paragraph's own opener; dropped.
+- Planning miss: `docs/architecture.md:688` carried the same "push origin main
+  + branch" claim as operations.md `:1224`; corrected in the same shape
+  (unlisted file, required by the described correction).
+- Shard line citations are ±1 at range tails (1141 and 1414 are blank lines).
+- `tests/test_skill_wire.py` has three tests, not two; the class in
+  `test_task_list_skill_wire.py` was renamed `TestTaskListSkillWire`.
+- The `### Post-worker integration: \`clu ship\`` heading was kept in
+  clu-plan so the pointer has a section of its own; nothing cross-references
+  the heading.
 
 ## Failure modes to anticipate
 - A pinned token gets reflowed during paste and a substring pin fails on a

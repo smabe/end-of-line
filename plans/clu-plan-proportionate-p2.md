@@ -25,7 +25,10 @@ See the master `plans/clu-plan-proportionate.md`. The decisions binding this pha
   1052–1141 and 1350–1414, so every anchor at or after 1052 — the Critical
   rules and the Worked example — shifts; anchors before 1052 (Step 2, Step 3,
   the templates, Step 3b, Step 4, Step 5) do not. Re-measure every anchor
-  with `rg -n` at p1's commit before editing.
+  with `rg -n` at p1's commit before editing. Measured after p1: Critical
+  rules start at `:1069`, "New file mirrors" at `:1124`, "Sequential queue
+  execution" at `:1222`, `## Worked example` at `:1270`; the file is 1,379
+  lines.
 - **Audit split trigger for clu-plan: named risk dimensions only.** One
   auditor by default; split into three when the plan changes persistence or
   wire under a compatibility contract, a migration, a security boundary, or
