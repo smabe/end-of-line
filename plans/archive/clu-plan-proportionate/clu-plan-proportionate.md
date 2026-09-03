@@ -57,7 +57,7 @@ execution" at `:1222` (was 1308), `## Worked example` at `:1270` (was 1415).
 p2's locked decision already orders a re-measure; anchors annotated in place.
 `code:` no guard, clamp, or fallback in shipped source was built for anything
 p1 pinned — p1 moved prose only.
-p2 SHIPPED 2026-09-03 (commit id on the ship line below).
+p2 SHIPPED 2026-09-03 — commit `ae226b1`.
 **Spec check at p2** — 8/8 Work items evidenced · none unclaimed (the sub-plan
 template's `Scope trace:` line is an unnamed section of the named file,
 required by Work item 4).
@@ -65,10 +65,10 @@ required by Work item 4).
 moved, or pinned` beyond the template additions, which are inert to
 `parse_sessions_index`. `code:` none.
 **Size criterion revised** — file 1,149 lines (criterion said under 1,100),
-Step 2 193 / Step 3b 153; planning miss recorded in p2's Findings. Pending
-operator confirmation at ship: accept, or authorize dropping the pasted axis
-briefs for a prose checklist.
-ALL PHASES SHIPPED — offer `/plan ship clu-plan-proportionate`.
+Step 2 193 / Step 3b 153; planning miss recorded in p2's Findings. Operator
+accepted the measured size at ship (2026-09-03: "That's fine we can accept
+that"); the pasted-brief design stands.
+**Shipped 2026-09-03** — all phases; archived per this repo's `plans/archive/<slug>/` layout.
 
 ## Goal
 Bring `/clu-plan` onto the research and audit model the operator's `/plan` now
@@ -219,10 +219,17 @@ detail) to `/clu-monitor` and `docs/operations.md`, leaving pointers.
 - clu-plan 1044–1050 ("Cross-plan wedge events") overlaps
   `clu-monitor/SKILL.md:158-212` on the `--operator` dashboard. ADJACENT: not
   named by #101, and p1 leaves the arming step it belongs to intact.
+  **Ship disposition:** dropped — a 7-line overlap that reads correctly in
+  both places; not worth a follow-up.
 - The `CLAUDE_CODE_ENABLE_TODO_TOOLS` failure is explained at three sites
   (Non-goals). ADJACENT: consolidation is a docs restructure.
+  **Ship disposition:** dropped — three consistent sites; consolidate if a
+  fourth ever appears.
 - clu-plan's runbook and operations.md each carry `clu ship` detail the other
   lacks (four validate outcomes vs the exit-12 sample output at `:819-850`).
   p1 merges the runbook in; a full two-way consolidation is ADJACENT.
+  **Ship disposition:** done in p1 beyond the plan — the outcomes, the
+  diagnostic, and the `as_pr` guidance all landed in operations.md; the
+  exit-12 sample already lived there. Nothing left to consolidate.
 - `README.md:76` (`/clu-plan` one-liner) is accurate; only the `/plan` line is
-  false. Left as is.
+  false. Left as is. **Ship disposition:** dropped — nothing to do.
