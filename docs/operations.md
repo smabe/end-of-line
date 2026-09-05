@@ -2003,21 +2003,29 @@ TASK_UPDATE task=<slug> status=completed
   field), so `/clu-monitor` SKILL.md — section "Reacting to task-list
   protocol notifications" — has the agent prefix child subjects with
   `└ ` (U+2514 + space) to render the tree.
-- `msg` is double-quote-delimited; inner `"` and `\` are escaped. Max
-  100 chars (truncated with ellipsis).
+- `msg` is double-quote-delimited; inner `"` and `\` are escaped. The
+  100-char cap applies to the **interpolated operator text** (the
+  question, signature or reason), not to the assembled field: `_trunc`
+  runs first and the fixed protocol prefix is prepended afterwards, so
+  the `msg` you read is longer than 100 by that prefix. A `phase_blocked`
+  msg with an over-long question and a 5-char blocker id is 116
+  characters — `BLOCKED <id> — ` (16) plus the capped 100. Those 116
+  characters are exactly 120 *bytes* in UTF-8, because the em dash and
+  the ellipsis are three bytes each; the cap counts characters, not
+  bytes.
 
 **Status mapping**
 
 | Event | Status | msg |
 |---|---|---|
-| `phase_started` | `in_progress` | `"attempt N"` |
-| `phase_completed` | `completed` | `""` |
-| `phase_blocked` | `in_progress` | `"BLOCKED: <question> [<id>]"` |
-| `phase_max_attempts` | `in_progress` | `"HALTED (max attempts)"` |
-| `systemic_failure` | `in_progress` | `"SYSTEMIC FAILURE: <sig>"` |
-| `plan_completed` | `completed` | parent task update |
-| `event_paused` | `in_progress` | `"paused"` |
-| `event_resumed` | `in_progress` | `"resumed"` |
+| `phase_started` | `in_progress` | `"started (attempt N)"` |
+| `phase_completed` | `completed` | `"completed"` |
+| `phase_blocked` | `in_progress` | `"BLOCKED <id> — <question>"`, or `"BLOCKED <id>"` with no question |
+| `phase_max_attempts` | `in_progress` | `"HALTED (max attempts on <phase>)"` |
+| `systemic_failure` | `in_progress` | `"SYSTEMIC FAILURE — <sig>"` |
+| `plan_completed` | `completed` | `"plan done"`, on the parent `task=<slug>` line |
+| `paused` | `in_progress` | `"paused — <reason>"`, or bare `"paused"` with no reason |
+| `resumed` | `in_progress` | `"resumed"` |
 | `phase_stalled` | `in_progress` | `"stalled"` |
 | other default-visible events | (skipped) | — |
 

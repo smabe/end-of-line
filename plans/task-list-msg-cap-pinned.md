@@ -10,17 +10,23 @@ changes no `end_of_line/` source at all — it is tests and docs. -->
 
 Closes issue #119.
 
+**Re-anchored 2026-09-04 at `8296cde`.** The #118 ship edited the
+`project_event` bullet directly above this plan's targets in
+`docs/reference.md`, shifting both cap sentences down by four lines: `:1264` →
+`:1268` and `:1276-1277` → `:1280-1281`. `docs/operations.md` is untouched by
+that commit; its line numbers stand. Anchor on the sentences, not the numbers.
+
 Verification pass 2026-09-04 — 30 claims checked · 21 resolve · 9 do not · 0
 unchecked. Every measured number in the plan re-measured independently and
 held; Done criterion 1 was verified concretely by simulating the proposed
 assertions against `_trunc` at n=80/100/101/120/150, and only n=100 passes all
 three. The defects were in scope, not in the arithmetic.
 
-Fixed, by name: the plan cited `docs/reference.md:1264` as the accurate
-sentence and cleared the whole file, but `docs/reference.md:1276-1277` carries
+Fixed, by name: the plan cited `docs/reference.md:1264` (now `:1268`) as the accurate
+sentence and cleared the whole file, but `docs/reference.md:1280-1281` carries
 the *same* false claim being fixed ("msg is capped at 100 chars") — the plan
 would have removed the lie from one depth doc and left it verbatim in the
-other; reference.md is now in scope and both sentences are Work. `:1264`
+other; reference.md is now in scope and both sentences are Work. `:1268`
 ("All field truncation (100-char cap)") was called accurate and is not — two
 `_FORMATTERS` entries pass an explicit `n` (`watch.py:210` n=60, `watch.py:230`
 n=80) — also now Work. The blast-radius paragraph named 4 of 10 `_trunc` call
@@ -47,6 +53,41 @@ table four lines below the sentence this plan fixes, and four of its rows state
 a `msg` grammar that does not match the code — including the `phase_blocked`
 row, whose real separator is the `" — "` this plan's rewritten test depends on.
 
+**Spec check** — 4/4 Work items evidenced · no file unclaimed · one Work item
+under-scoped and corrected at execution (below) · suite 2566 OK (+2),
+basedpyright 0 errors, ruff clean.
+
+**Planning miss, recorded:** the Work item named four wrong rows in the
+`docs/operations.md` status table; Done criterion 5 requires *every* `msg` value
+to match, and three more rows were also wrong and sat outside the named range —
+`phase_started` (`"attempt N"` vs `started (attempt N)`), `phase_completed`
+(`""` vs `completed`) and `plan_completed` ("parent task update" vs
+`plan done`). All seven corrected. The Work item should have been scoped by the
+criterion, not by the four rows the drafting session happened to measure.
+
+**Fixed beyond the Work list, deliberately:** the same table's *Event* column
+read `event_paused` / `event_resumed`, but `st.EVENT_PAUSED` and
+`st.EVENT_RESUMED` are the strings `paused` and `resumed` — there is no
+`event_` prefix on any event type in the codebase. The worker flagged it and
+correctly left it, since no Done criterion covered the Event column. Applied at
+review: it is two words in a table this diff already rewrites, and shipping a
+corrected `msg` column beside a false Event identifier would leave the table
+wrong in a way a consumer would trip on.
+
+**Plan defect the worker caught:** the Status re-anchoring note fixed
+`docs/reference.md` after `8296cde` but not `end_of_line/watch.py`, which the
+same commit shrank by 43 lines. Every `watch.py` citation in this plan is
+therefore ~44 lines high — `_trunc` is at `:56` not `:100`, the ten call sites
+are `71, 99, 122, 125, 128, 166, 186, 319, 324, 329`, and `_task_msg_for` is
+`:311-334`. The semantics were all correct and the count of ten sites and two
+explicit-`n` exceptions held exactly; only the numbers moved.
+
+**Review** — `/code-review high`, 0 findings. Verified independently before
+accepting: all seven table rows re-run through `project_event_task` and matched;
+`project_event_task`'s documented signature checked against the source (accurate,
+unlike `project_event`'s was); the 116-chars/120-bytes arithmetic re-derived
+(two multi-byte characters, +2 bytes each).
+
 ## Goal
 
 Make the `--task-list` truncation test assert the number it is named for, prove
@@ -64,8 +105,8 @@ applies to the interpolated question/reason/signature inside it.
 - **Explicit inclusions:** `tests/test_watch_task_protocol.py:318-328`
   (`test_long_question_truncated_to_100_chars`); `docs/operations.md:2006-2007`
   (the cap sentence) and `docs/operations.md:2015-2019` (the status table's msg
-  column); `docs/reference.md:1264` and `docs/reference.md:1276-1277` (both cap
-  sentences).
+  column); `docs/reference.md:1268` and `docs/reference.md:1280-1281` (both cap
+  sentences; re-anchored after 8296cde shifted them).
 - **Explicit exclusions:** `_trunc`'s default (`end_of_line/watch.py:100`) and
   the cap's value — this plan pins the shipped behavior, it does not move it;
   the two explicit-`n` call sites (`watch.py:210` n=60, `watch.py:230` n=80),
@@ -131,9 +172,9 @@ applies to the interpolated question/reason/signature inside it.
   text is capped at 100 and the assembled field is longer by the fixed prefix.
 
 - Scope trace: SAFETY — the same false sentence, in the other depth doc; fixing only one leaves the claim standing where a reader is equally likely to find it.
-- `docs/reference.md` — lines 1276-1277, inside the `project_event_task` bullet,
+- `docs/reference.md` — lines 1280-1281, inside the `project_event_task` bullet,
   say "Double-quotes in `msg` are escaped; msg is capped at 100 chars." Reword
-  the same way as `operations.md`. Separately, line 1264 says of
+  the same way as `operations.md`. Separately, line 1268 says of
   `project_event` that "All field truncation (100-char cap) … lives here";
   "all" is false — `watch.py:210` truncates `log_path` at 60 and `watch.py:230`
   truncates `command` at 80 — and "lives here" overstates locality, since

@@ -315,17 +315,49 @@ class MsgTruncationTest(unittest.TestCase):
         msg_content = out.split('msg="', 1)[1].rstrip('"')
         self.assertLessEqual(len(msg_content), 120)  # loose bound intact, not tightened
 
-    def test_long_question_truncated_to_100_chars(self):
+    def test_blocked_question_is_capped_at_100_chars(self):
         long_q = "X" * 120
         out = project_event_task(
             _evt(st.EVENT_PHASE_BLOCKED, phase="design", blocker_id="blk-1", question=long_q),
             "my-plan",
         )
         out = must(out)
-        self.assertIn("…", out)
         # Extract msg content between the outer quotes
         msg_content = out.split('msg="', 1)[1].rstrip('"')
-        self.assertLessEqual(len(msg_content), 120)  # truncated somewhere
+        # Measured at dcb130f: _trunc caps the question at 100 (99 chars + "…");
+        # the assembled msg is 116 because "BLOCKED blk-1 — " is protocol grammar,
+        # not operator text, and is not what the cap governs. maxsplit=1 is
+        # load-bearing: it keeps the split correct if the question itself ever
+        # carries the " — " separator.
+        question = msg_content.split(" — ", 1)[1]
+        self.assertEqual(len(question), 100)
+        self.assertTrue(question.endswith("…"))
+
+    def test_a_101_char_question_is_truncated_to_100(self):
+        # One char over the cap is what pins n == 100 exactly: a cap of 101 or
+        # more would let this through untouched.
+        out = must(
+            project_event_task(
+                _evt(st.EVENT_PHASE_BLOCKED, phase="design", blocker_id="blk-1", question="X" * 101),
+                "my-plan",
+            )
+        )
+        question = out.split('msg="', 1)[1].rstrip('"').split(" — ", 1)[1]
+        self.assertEqual(len(question), 100)
+        self.assertTrue(question.endswith("…"))
+
+    def test_a_100_char_question_passes_through_untouched(self):
+        # Exactly at the cap: no ellipsis, no loss. This is what stops an
+        # always-truncating _trunc from satisfying the suite.
+        out = must(
+            project_event_task(
+                _evt(st.EVENT_PHASE_BLOCKED, phase="design", blocker_id="blk-1", question="X" * 100),
+                "my-plan",
+            )
+        )
+        question = out.split('msg="', 1)[1].rstrip('"').split(" — ", 1)[1]
+        self.assertEqual(question, "X" * 100)
+        self.assertNotIn("…", question)
 
     def test_short_msg_passes_through(self):
         out = project_event_task(

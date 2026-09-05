@@ -1265,8 +1265,11 @@ emits one concise line per meaningful transition to stdout.
   `None` when `verbose=False`. `operator=True` switches to the
   `_OPERATOR_VISIBLE` filter (see the visibility rule below); `blocker`
   is the re-read blocker record used to enrich the `phase_blocked`
-  line. All field truncation (100-char cap) and phase-prefix logic
-  lives here.
+  line. Field truncation and phase-prefix logic for the stream grammar
+  live here: `_trunc` defaults to a 100-character cap, but two
+  formatters pass a shorter explicit bound — `log_path` at 60 and
+  `command` at 80. `project_event_task` does its own truncation in
+  `_task_msg_for`, so this is not the only place fields are cut.
 - `project_event_task(event, plan_slug, *, verbose=False) -> str | None` —
   task-list projector. Same inputs as `project_event`; returns a
   `TASK_CREATE` or `TASK_UPDATE` protocol line for Claude's TaskCreate
@@ -1277,8 +1280,12 @@ emits one concise line per meaningful transition to stdout.
   `phase_started` → `in_progress`, `phase_completed` → `completed`,
   `plan_completed` → `TASK_UPDATE task=<slug> status=completed`,
   blocked/stalled/paused/resumed → `in_progress` with a descriptive
-  `msg=`. Double-quotes in `msg` are escaped; msg is capped at 100
-  chars. See `_TASK_STATUS_MAP` for the full mapping.
+  `msg=`. Double-quotes in `msg` are escaped; the 100-character cap
+  applies to the interpolated operator text (question, signature,
+  reason), not to the assembled `msg` — the fixed protocol prefix is
+  prepended after truncation, so `msg` itself runs longer than 100
+  (116 characters for a `phase_blocked` line with an over-long question
+  and a 5-char blocker id). See `_TASK_STATUS_MAP` for the full mapping.
 - `bootstrap_task_list(state_paths, cfg_loader, sink)` — emit one
   `TASK_CREATE task=<slug> status=pending` line for each watched plan,
   followed by one `TASK_CREATE task=<slug>/<phase_id> parent=<slug>
