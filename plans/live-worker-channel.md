@@ -53,7 +53,36 @@ contradicted its own Locked decisions on cwd disambiguation, and left an open
 fork (`blockers show` vs `list`) which was settled rather than handed down.
 The master's own four `--operator-stop` references are corrected here.
 
-NEXT: **p5** — read `plans/live-worker-channel-p5.md` FIRST.
+**p5 SHIPPED** — `43ad060`. **All five phases have landed. The plan is NOT
+shipped — four of its five observable Done criteria are outstanding.**
+
+**What is outstanding, and why it is not a formality.** Every phase's unit-level
+work is evidenced and the suite is green at 2588, but this plan's observables
+were deliberately written as live runs, because the thing being built is a
+message path between two processes and no unit test exercises one:
+
+| phase | observable | status |
+|---|---|---|
+| p1 | dispatch a real worker; a second session sees it in `ListAgents`, messages it, gets a reply | **NOT RUN.** Operator attested 2026-09-05 ("We tested this already"), recorded as attestation, not as a probe run here. |
+| p2 | `clu block --type blocked_operator_stop` against a live plan; type read back from state | **MET.** Raw SQLite: `q-1|a|blocked_operator_stop` beside `q-2|a|blocked_input`. |
+| p3 | live worker: "report status" → replies and keeps working; "stop now" → commits, blocks, exits | **NOT RUN.** |
+| p4 | one continuous end-to-end: discover → status round-trip → stop → confirm the blocker | **NOT RUN.** |
+| p5 | the #100 writeup comment is posted | **DRAFTED, DELIBERATELY NOT POSTED.** Posting to GitHub needs the operator's explicit say-so; the body is a paste-ready fenced block in p5's `## Decisions & findings`. |
+
+**The two config prerequisites p1 flagged are now satisfied on this machine**
+(operator did both, 2026-09-05): `~/.config/clu/worker-settings.json` carries
+`crossSessionInbound: "accept"` merged beside its customized hooks, and
+`.orchestrator.json` carries `--name {worker_name}` and
+`SendMessage,ListAgents`. So the end-to-end run is now actually possible here —
+it was not when p1 landed.
+
+**To finish:** run p4's end-to-end demonstration (it subsumes p1's and p3's
+observables — discovery, status round-trip and stop in one pass), then post the
+p5 draft to #100 and push. Only then does `/plan ship live-worker-channel`
+apply.
+
+**Nothing in this plan has been pushed**, so #100 cannot close from the
+`Closes #100` trailer on `43ad060` either.
 
 Binding decisions carried inline for p5: the trust boundary is that a
 `SendMessage` is NOT a `--token` callback — it can never mutate state or reach
