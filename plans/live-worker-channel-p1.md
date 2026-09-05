@@ -19,10 +19,59 @@ this phase only makes the channel *reachable*.
   worker `--allowedTools`. Receiving is automatic; replying requires the tool be
   allowlisted.
 - **`crossSessionInbound:"accept"` in the worker settings.** A headless `--print`
-  worker can't show a hold dialog, so a held message hangs forever; `accept`
-  makes delivery unconditional. Cost-free (dontAsk already counts as the
-  prompting class). No sandbox unix-socket allowance needed — the worker's Claude
-  process binds its own socket; Bash never touches it.
+  worker can't show a hold dialog, so a held message is not delivered; `accept`
+  makes delivery unconditional.
+
+  **Re-verified 2026-09-05 against Claude Code 2.1.261 docs + live probe. Two
+  corrections to what this decision originally said:**
+  - The key is real and takes `accept` / `hold` / `refuse`. When unset, Claude
+    Code decides per message from the two sessions' permission modes, and a held
+    message opens an approval dialog a `-p` session cannot render — it is then
+    held for `dialogExpiry` (**default 5 minutes**) and **dropped**, reported to
+    the sender as expired. So the original "hangs forever" was wrong in a way
+    that matters: the failure is a silent 5-minute drop, not a hang, which is
+    harder to notice. `accept` is required, not merely advisable.
+  - The claim "no sandbox unix-socket allowance needed" was **asserted, not
+    tested**, and the settings reference documents
+    `sandbox.network.allowAllUnixSockets` / `allowUnixSockets` as the control for
+    exactly this. Probed this session against the REAL
+    `worker-settings.template.json` (sandbox enabled, `allowUnsandboxedCommands:
+    false`, `failIfUnavailable: true`) plus `crossSessionInbound: "accept"`: a
+    `claude -p --permission-mode dontAsk --allowedTools ListAgents` run returned
+    `LISTAGENTS_OK 10`. So the messaging machinery IS reachable from inside the
+    sandbox with no extra allowance, and the decision stands — but on evidence
+    now, not assertion.
+
+  **What the probe did NOT prove:** it exercised a sandboxed worker as the
+  *reader*. Operator→worker inbound delivery to a sandboxed `-p` worker is the
+  direction p1 actually needs, and it rests on the operator's attestation of
+  2026-09-05 ("We tested this already"), not on a probe run this session. If the
+  Done-criteria probe fails, `sandbox.network.allowUnixSockets` with
+  `CLAUDE_CODE_MESSAGING_SOCKET` is the first thing to try, and this is the
+  phase's documented "If it fails" branch.
+
+- **A headless `-p` worker CAN use `SendMessage`/`ListAgents` itself — probed,
+  because it is not documented.** The cross-session-messaging page states a `-p`
+  session can *receive* messages and *appears in* the listing, but says nothing
+  about whether it can *use* those tools to reply, which is what this phase's
+  "workers must be able to reply" decision depends on. Probed directly:
+  `claude -p "Call the ListAgents tool…" --allowedTools ListAgents` returned
+  `LISTAGENTS_OK 10`, both with and without the hardened sandbox settings. The
+  tools are available in headless mode when allowlisted.
+
+- **Names are not unique, and clu's are deterministic — so collisions are the
+  normal case, not an edge.** Claude Code addresses a session by name and
+  explicitly permits duplicates, disambiguating with a short identifier per row
+  in the listing. Since `clu-<plan_slug>-<phase_id>` is re-rendered identically
+  on every re-dispatch (lease expiry, blocker resume), a stale registration and
+  a live one can share a name. p1 only has to render the name; **p4 owns picking
+  the live one**, and it must address by the listing's identifier, not the bare
+  name, when more than one row matches.
+
+- **Same OS user, same machine.** macOS/Linux restrict the inbox socket to the
+  owning OS user, and delivery never leaves the machine. That matches clu's
+  model (cron and workers run as the operator) and bounds the security posture
+  the operator signed off on — it is not an additional risk to re-surface.
 
 ## Work
 
@@ -61,6 +110,38 @@ this phase only makes the channel *reachable*.
 *(The allowlist + settings additions are DOCUMENTED in p5, not here — p1 ships
 the mechanism; p5 owns the operator-facing docs. `docs/operations.md` and any
 clu-phase recipe note live in p5/p3 respectively, not p1.)*
+
+## Failure modes to anticipate
+*(Added 2026-09-05 at resume. This shard predates the 2026-09-01 /plan rewrite
+and carried no such section; these are the hazards a fresh worker needs, not a
+rewrite of the phase.)*
+
+- **This phase changes the config that dispatches its own successors.** p1 adds
+  `SendMessage`/`ListAgents` to the worker `--allowedTools` and
+  `crossSessionInbound` to `worker-settings.template.json` — the exact settings
+  used to dispatch the workers that will build p2 through p5. A mistake here
+  does not fail loudly at p1; it changes how every later phase's worker is
+  launched. Verify the template still parses as JSON and that an existing
+  dispatch command with no `{worker_name}` placeholder renders **byte-identical
+  to before**, which is the regression that would otherwise go unnoticed.
+- **`str.format` silently ignores an unused kwarg, which is why there is no
+  opt-in detector — and also why a typo is invisible.** `{worker_name}` in a
+  template renders; `{workername}` raises `KeyError`; a template with neither
+  renders fine. There is no third state to detect, so do not add a
+  `_template_uses_worker_name` mirroring `_template_uses_session_id`
+  (`dispatch.py:167`) — that function exists only because generating a uuid is
+  a side effect, and rendering a name is not.
+- **Line hints in this shard are ~10 lines stale and were re-anchored at
+  resume.** Verified at `caad45c`: `render_command` is `dispatch.py:182`, its
+  two call sites are `dispatch.py:238` (dispatch) and `cli.py:3182` (the doctor
+  render), and `_template_uses_session_id` is `dispatch.py:167`. The shard's
+  original citations (`:177`, `:248`, `cli.py:2758`) are pre-`sqlite-migration`.
+  The structural claim they support — both call sites go through
+  `render_command`, so deriving the name inside it leaves both untouched — was
+  re-verified and holds.
+- **The existing sibling test is `test_session_id_placeholder_substituted_and_stamped`**
+  (`tests/test_dispatch.py:309`), not `test_template_uses_session_id`. Build
+  beside it.
 
 ## Done criteria
 

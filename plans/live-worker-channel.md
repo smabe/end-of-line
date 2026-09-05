@@ -19,6 +19,17 @@
 
 NEXT: **p1** — read `plans/live-worker-channel-p1.md` FIRST.
 
+**p1's probe gate is CLEARED by the operator, 2026-09-05.** Asked whether the
+stage-zero probe had been re-run against the real dispatch path — p1's Done
+criteria require a dispatched worker to register in `ListAgents` as
+`clu-<plan>-<phase>` and to both receive and reply to a `SendMessage` — the
+operator answered "We tested this already." Recorded as an operator
+attestation, NOT as a probe run in this session: no session here observed the
+round-trip. If p1's unit tests pass but a real dispatched worker turns out not
+to register or not to reply, that attestation is the thing to re-examine first,
+and the phase's own "If it fails" branch (back to Mode 1 step 4 with the failing
+probe as the sharper question) still applies.
+
 Binding decisions carried inline for p1: workers **whose dispatch command opts
 in via a `{worker_name}` placeholder** render a deterministic name
 `clu-<plan_slug>-<phase_id>` (the same opt-in model as the existing
