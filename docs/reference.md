@@ -1257,12 +1257,16 @@ emits one concise line per meaningful transition to stdout.
 
 **Key types and functions**
 
-- `project_event(event, plan_slug, *, verbose=False) -> str | None` —
+- `project_event(event, plan_slug, *, verbose=False, operator=False,
+  blocker=None) -> str | None` —
   pure projector. Given a raw event dict and the plan slug, returns a
   rendered one-liner (e.g. `"my-plan/setup: started (attempt 1)"`) or
   `None` if the event is filtered out. Verbose-only events return
-  `None` when `verbose=False`. All field truncation (100-char cap) and
-  phase-prefix logic lives here.
+  `None` when `verbose=False`. `operator=True` switches to the
+  `_OPERATOR_VISIBLE` filter (see the visibility rule below); `blocker`
+  is the re-read blocker record used to enrich the `phase_blocked`
+  line. All field truncation (100-char cap) and phase-prefix logic
+  lives here.
 - `project_event_task(event, plan_slug, *, verbose=False) -> str | None` —
   task-list projector. Same inputs as `project_event`; returns a
   `TASK_CREATE` or `TASK_UPDATE` protocol line for Claude's TaskCreate
@@ -1296,9 +1300,12 @@ emits one concise line per meaningful transition to stdout.
   SIGINT. `max_ticks`, `_before_first_tick`, and `task_list_mode` are
   test seams / mode switches; `task_list_mode=False` by default.
   `json_mode` and `task_list_mode` are mutually exclusive.
-- `_DEFAULT_VISIBLE` — `frozenset` of event type strings emitted by
-  default (phase starts/completes, blocks, answers, max-attempts,
-  stalls, dispatch failures, worktree issues, queue pops, etc.).
+- Default visibility is *not* a frozenset. An event renders when a
+  formatter is registered for its type in `_FORMATTERS`, unless the type
+  is in `_VERBOSE_ONLY` and `verbose=False`. `operator=True` replaces
+  that gate with membership in `_OPERATOR_VISIBLE`, and `phase_blocked`
+  renders through `_fmt_blocked` ahead of the `_FORMATTERS` lookup.
+  Registering a formatter is what makes a new event type visible.
 - `_VERBOSE_ONLY` — `frozenset` for noisy bookkeeping events (lease
   expiry, force-releases, heartbeat-based notifications, worktree
   lifecycle). Only emitted with `verbose=True`.

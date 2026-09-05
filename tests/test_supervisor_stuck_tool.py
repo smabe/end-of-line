@@ -374,13 +374,44 @@ class WatchFormatterTestCase(unittest.TestCase):
 
         self.assertIn(st.EVENT_TOOL_STUCK, watch._FORMATTERS)
 
-    def test_event_visible_by_default(self) -> None:
+    def test_tool_stuck_is_not_verbose_only(self) -> None:
         # Stuck-tool events are actionable; they belong in the default stream
-        # (not the verbose-only band like lease_expired).
+        # (not the verbose-only band like lease_expired). This covers ONE half
+        # of default visibility — the other half, a registered formatter, is
+        # test_formatter_registered_for_tool_stuck, and the two together are
+        # observable in test_project_event_renders_tool_stuck_at_default_volume.
         from end_of_line import watch
 
-        self.assertIn(st.EVENT_TOOL_STUCK, watch._DEFAULT_VISIBLE)
         self.assertNotIn(st.EVENT_TOOL_STUCK, watch._VERBOSE_ONLY)
+
+    def test_project_event_renders_tool_stuck_at_default_volume(self) -> None:
+        # Visibility is not frozenset membership — it is whether project_event
+        # returns a rendered line at verbose=False. Assert that observable
+        # directly rather than a set the projector never consults.
+        from end_of_line import watch
+
+        rendered = watch.project_event(
+            {
+                "type": st.EVENT_TOOL_STUCK,
+                "ts": "2026-05-21T10:00:00Z",
+                "phase": "ai-tools",
+                "worker_pid": 78233,
+                "descendant_pid": 81681,
+                "command": "/usr/bin/xcodebuild test",
+                "elapsed_seconds": 600,
+                "cpu_seconds": 0,
+            },
+            "plan-x",
+            verbose=False,
+        )
+        # Not merely non-None: a formatter regressed to "" would satisfy that
+        # while clu watch printed a blank line for a wedged worker, which is
+        # the silent-stream failure #67 and #104 exist to prevent.
+        self.assertIsNotNone(rendered)
+        assert rendered is not None
+        self.assertIn("STUCK TOOL", rendered)
+        self.assertIn("pid=81681", rendered)
+        self.assertIn("elapsed=600s", rendered)
 
     def test_formatter_includes_phase_pid_elapsed(self) -> None:
         from end_of_line import watch

@@ -53,6 +53,27 @@ shows the gate was specified and never implemented. Read this session and
 recorded in Decisions & findings — it strengthens the "misleading, not merely
 unread" argument the plan already made.
 
+**Spec check** — 5/5 Work items evidenced · 1 file unclaimed by the Work list
+(`tests/test_watch_project_event.py`), reported by the worker as required by a
+Done criterion, recorded above as a planning defect and folded into Work ·
+`clu verify` green (basedpyright 0 errors, suite 2564 OK, +1 test).
+
+**Review** — `/code-review high`, 2 findings, both on code this phase produced,
+both applied: `test_event_visible_by_default` kept a name asserting default
+visibility after losing half its assertion (renamed to
+`test_tool_stuck_is_not_verbose_only`, with a comment pointing at the two tests
+that carry the other half); and the new projection test asserted only
+`assertIsNotNone`, which an empty-string regression would satisfy while
+`clu watch` printed a blank line for a wedged worker (now asserts
+`STUCK TOOL`, the pid and the elapsed seconds through the projection path).
+
+**Worker finding, recorded because it corrects this plan:** Work said to replace
+line 382, but 382 and 383 were two statements in one test method, so the literal
+instruction yields ONE red under the red-proof, not two — `assertIsNotNone`
+fires first and the next line never runs. The worker split them into separate
+methods, which is what makes the "two reds is the pass" criterion true. The plan
+was wrong about the shape of the file, not about the intent.
+
 ## Goal
 
 Delete `watch._DEFAULT_VISIBLE`, a 43-line frozenset nothing reads, and replace
@@ -131,6 +152,15 @@ set at the observable behavior it was meant to protect.
   event at default volume (`verbose=False`) — the property the deleted comment
   claimed ("actionable, not verbose. The operator should see wedged subprocesses
   in the default stream", `watch.py:42-43`).
+
+- Scope trace: PREREQUISITE — a Done criterion requires `plan_abandoned`'s default rendering to be checked in the suite, and no shipped test covered it.
+- `tests/test_watch_project_event.py` — add a test asserting `project_event`
+  renders `plan_abandoned` at `verbose=False`. **Added at execution, 2026-09-04:
+  this was a planning miss.** The Done criterion demanded the assertion "checked
+  in the test suite, not by eye" and no Work item produced it; the four existing
+  `EVENT_PLAN_ABANDONED` references in `tests/` all assert on emitted state
+  rows, not on projection. This is the dedicated `project_event` test file and
+  already has the `_evt` factory.
 
 - Scope trace: DIRECT — the reference documents the set as a live mechanism, so deleting it without this leaves the docs asserting a symbol that is gone.
 - `docs/reference.md` — the `_DEFAULT_VISIBLE` bullet at lines 1299-1301

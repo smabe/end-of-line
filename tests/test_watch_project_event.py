@@ -168,6 +168,14 @@ class DefaultVisibleEventsTest(unittest.TestCase):
         # no slash after the slug
         self.assertNotIn("my-plan/", out)
 
+    def test_plan_abandoned_renders_at_default_volume(self):
+        # plan_abandoned is the proof that visibility is not frozenset
+        # membership: it belongs to no visibility set, yet it renders at
+        # verbose=False because it has a formatter and is not verbose-only.
+        out = must(project_event(_evt(st.EVENT_PLAN_ABANDONED, reason="operator"), "my-plan"))
+        self.assertTrue(out.startswith("my-plan:"))
+        self.assertIn("ABANDONED", out)
+
     def test_paused_drops_phase_segment(self):
         out = must(project_event(_evt(st.EVENT_PAUSED, reason="operator"), "my-plan"))
         self.assertTrue(out.startswith("my-plan:"))

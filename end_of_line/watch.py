@@ -16,50 +16,6 @@ from . import db, plan_store, state_blocker
 from . import state as st
 from .plan_parser import parse_sessions_index
 
-_DEFAULT_VISIBLE: frozenset[str] = frozenset(
-    filter(
-        None,
-        {
-            st.EVENT_PHASE_STARTED,
-            st.EVENT_PHASE_COMPLETED,
-            st.EVENT_PHASE_BLOCKED,
-            st.EVENT_BLOCKER_ANSWERED,
-            st.EVENT_BLOCKER_CONSUMED,
-            st.EVENT_BLOCKER_SLA_EXCEEDED,
-            st.EVENT_PHASE_MAX_ATTEMPTS,
-            st.EVENT_PHASE_STALLED,
-            st.EVENT_TASK_SPAWNED,
-            st.EVENT_TASK_COMPLETED,
-            st.EVENT_PLAN_COMPLETED,
-            st.EVENT_DISPATCH_FAILED,
-            st.EVENT_SYSTEMIC_FAILURE,
-            st.EVENT_PAUSED,
-            st.EVENT_RESUMED,
-            st.EVENT_RETRY_REQUESTED,
-            st.EVENT_QUEUE_POPPED,
-            st.EVENT_WORKTREE_MISSING,
-            st.EVENT_WORKTREE_CONFLICT_WARNING,
-            # Stuck-tool detection (#67) — actionable, not verbose. The operator
-            # should see wedged subprocesses in the default stream.
-            getattr(st, "EVENT_TOOL_STUCK", None),
-            # Queue v2 — present after queue-worker-callback merged
-            getattr(st, "EVENT_QUEUE_APPENDED", None),
-            getattr(st, "EVENT_QUEUE_REJECTED", None),
-            # Attestation gate refusal (#70) — actionable, the worker is wedged on
-            # a missing/stale verify or simplify stamp.
-            getattr(st, "EVENT_ATTESTATION_REFUSED", None),
-            # Dead-PID detection (#72) — operator-actionable: a worker died, the
-            # claim got released, next tick re-dispatches.
-            getattr(st, "EVENT_PHASE_WORKER_DEAD", None),
-            # Heartbeat-daemon death report (#104) — DEFAULT-visible, not
-            # verbose-only: #104's complaint is that live watch streams saw
-            # zero lines when the worker died, so an event only --verbose shows
-            # would reproduce the incident.
-            getattr(st, "EVENT_PHASE_WORKER_DEAD_REPORTED", None),
-        },
-    )
-)
-
 _VERBOSE_ONLY: frozenset[str] = frozenset(
     {
         st.EVENT_LEASE_EXPIRED,
@@ -763,6 +719,13 @@ def _blocker_for_event(key: tuple[Path, str], evt: dict[str, Any]) -> dict[str, 
     return next((b for b in data.get("blockers", []) if b.get("id") == bid), None)
 
 
+# Visibility rule, in full: an event renders when a formatter is registered
+# for its type in _FORMATTERS, unless it is in _VERBOSE_ONLY and `verbose` is
+# false. `operator=True` replaces that gate with membership in
+# _OPERATOR_VISIBLE. `phase_blocked` renders through its own enriched
+# formatter (_fmt_blocked) ahead of the _FORMATTERS lookup. There is no
+# default-visible frozenset: adding an event type to a set does not make it
+# visible — registering a formatter does.
 def project_event(
     event: dict[str, Any],
     plan_slug: str,
