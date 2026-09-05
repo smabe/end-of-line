@@ -68,5 +68,54 @@ p1's plumbing and p2's callback.
   run the reference check instead).
 
 ## Decisions & findings
-<!-- sealed at phase commit -->
-_pending._
+*(Sealed at phase commit, 2026-09-05.)*
+
+**Spec check** — every Work item evidenced · one file edited outside the Work
+list (`end_of_line/skills_manifest.json`, unavoidable — see below) · one prose
+line corrected outside the new section (`SKILL.md:11`, see below) · suite still
+2588 OK, unchanged, as a prose-only phase should be.
+
+**REPO-LEVEL FINDING, applies to every future SKILL.md change in this project:
+editing a bundled skill breaks three `tests/test_skill_sync.py` tests until
+`python3 scripts/gen_skill_manifest.py` is run.** The shard said "No tests
+(skill prose)" — true of tests to ADD, false of the gate. The failures are
+`ShippedManifestTest.test_the_current_bundled_version_of_every_skill_is_in_the_manifest`
+(which names the remedy in its own message) plus `ManifestHealthTest` and
+`RecordLockContentionTest`, both failing as `'foreign' != 'recognized'`: an
+unlisted fingerprint makes a copy clu itself wrote read as a hand edit, which
+would misreport provenance to a real operator. The manifest is append-only, so
+the fix is one added line. This is not obvious from the shard, the file, or the
+failure of the two secondary tests.
+
+**`SKILL.md:11` was already false before this phase.** It said "The only way to
+communicate back to the user is via `clu block`", which the already-shipped
+quiet-span notice (`SKILL.md:309-320`, itself a `SendMessage` to the operator's
+live session) had falsified. Adding a status-reply section beside it would have
+left a cold worker reading two flat contradictions. Corrected minimally: `clu
+block` is named the DURABLE channel, `SendMessage` the live-only one. A prose
+edit outside the Work list, made because the described work could not be
+completed coherently without it.
+
+**Placement.** The section sits between `## Resume-after-answer` and
+`## Step-by-step protocol`. Both neighbours are "the operator said something to
+you" — Resume-after-answer is the cold channel, this is the live one — and it
+precedes the protocol because a message can land at any tool-call boundary
+during the work, so the rule has to be in hand before step 7.
+
+**Reference check (the doc-hatch gate; no source files in the diff) — clean.**
+Five citations verified by opening each: the "Never end your turn to wait"
+pitfall exists under `## Common pitfalls` (`:383`); the quiet-span `SendMessage`
+notice exists at `:309-320` and BOTH analogies drawn to it hold — it names the
+plan and phase explicitly so a misroute reads as one, and it is explicitly
+best-effort; the `$( )` footgun is at `:91`, inside `## Resume-after-answer` as
+the new text says; `clu block` really has no `--commit` flag (checked
+`--help`); and the worktree branch really is `clu/<plan>` (`cli.py:1994`).
+
+**Review** — one finding, accepted rather than fixed: the section states the
+`/clu-monitor` console can address the worker, which is true only once p4 ships.
+Accepted because p4 is next in this plan; a carry-in note in p4's shard records
+that the sentence must be walked back if p4 is abandoned.
+
+**Staleness grep clean.** `rg -n "clu block" end_of_line/skills/` found no skill
+carrying a stale block verb, and no skill anywhere mentions `--operator-stop`,
+so the corrected flag propagated nowhere. Only `clu-phase/SKILL.md` was edited.

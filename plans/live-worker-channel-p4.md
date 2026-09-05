@@ -51,8 +51,15 @@ starts the console. SKILL.md edit, no Python.
   behavior (p3).
 - Produces: the operator workflow; consumed conceptually by p5's docs.
 
-## Carry-in from p2 (2026-09-05)
+## Carry-in from p2 and p3 (2026-09-05)
 
+- **p3's shipped skill text already promises this console exists.**
+  `end_of_line/skills/clu-phase/SKILL.md:99-101` tells a worker the
+  `/clu-monitor` console "can resolve you through `ListAgents` and post to you
+  with `SendMessage`". That is true only once p4 ships. Raised at p3's review
+  and accepted because p4 is the next phase — but **if p4 is abandoned or
+  deferred, that sentence must be walked back**, or the bundled skill ships a
+  claim about operator tooling that does not exist.
 - **The stop ack is readable from `clu blockers show`, NOT from
   `clu blockers list`.** p2 added the type to `show` only — that is what its
   Work named. `cmd_blockers_list` (`cli.py:7834-7856`) prints id, phase,
