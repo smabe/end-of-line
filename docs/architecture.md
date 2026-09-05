@@ -91,8 +91,9 @@ Beyond the outbound notify channels, clu surfaces events to active
 Claude Code sessions through the **operator dashboard**: a persistent
 Monitor on `clu watch --all --operator`, armed by a SessionStart hook
 (`end_of_line/hooks/clu_session_start.py`). The hook is installed
-through `clu install-hook` (or the `/clu-monitor` skill, which is its
-user-facing wrapper).
+through `clu install-hook` (or the `/clu-monitor` skill, whose install
+mode is its user-facing wrapper — the same skill also carries the live
+console described below, so it is not only a hook installer).
 
 **What decides whether it is installed is `~/.claude/settings.json`** —
 the file Claude Code reads — and clu derives that answer fresh on every
@@ -191,9 +192,53 @@ body)]` so a single tick can emit multiple parallel notifications
 Both side rules respect `notify.quiet_hours` for iMessage (these are
 escalations, not emergencies) but write to the inbox unconditionally.
 
+### The live console — operator → worker (#100)
+
+Every surface above runs **clu → operator**. The live console is the one
+path that runs the other way, and it is optional: an ordinary top-level
+Claude session the operator keeps open to ask a *running* worker what it is
+doing, or to tell it to stop.
+
+```
+operator's console session          worker (headless claude --print)
+  │  ListAgents ──────────────▶  registration: clu-<plan>-<phase>
+  │  SendMessage "status?" ───▶  delivered at the worker's next
+  │                              tool-call boundary
+  │  ◀────────── SendMessage     "clu <plan>/<phase>: …"   (fire-and-forget)
+  │
+  │  SendMessage "stop" ──────▶  commit WIP → clu block --type
+  │                              blocked_operator_stop → exit
+  │                                   │
+  ▼                                   ▼
+clu blockers show <q-N>   ◀──── plan state (the durable ack)
+```
+
+**clu-Python is not in the message path.** The supervisor never sends and
+never receives; there is no socket registry and nothing routes by pid. All
+clu does is make a worker addressable and inbound-capable at dispatch:
+`render_command` expands a `{worker_name}` placeholder to
+`clu-<plan_slug>-<phase_id>` (`dispatch.py`), the bundled worker settings
+template sets `crossSessionInbound: "accept"`, and the operator's
+`--allowedTools` carries `SendMessage,ListAgents` so the worker can reply.
+Addressing is **by name**, resolved through `ListAgents`; a template without
+the placeholder gets no name and simply is not reachable, exactly like the
+`{session_id}` opt-in beside it.
+
+**The console is necessarily a top-level operator session.** `ListAgents` is
+not exposed to subagents, and a subagent's `SendMessage` goes out under its
+parent's address with replies landing in the parent. So the console cannot
+be delegated to a Task subagent — the operator runs it, or it does not run.
+
+**Nothing about this displaces state.** A status reply is additive to the
+event log, and a stop lands as a typed blocker, which is what makes it
+durable and auditable; the message itself leaves no trace. The trust
+boundary (a message is not a `--token` callback) is in `contract.md`; the
+operator procedure is in `operations.md`, and the worker's and console's
+behavioral contracts are the `/clu-phase` and `/clu-monitor` skills.
+
 ## One tick = one action
 
-`supervisor.tick` walks a ten-priority chain. First match wins; the
+`supervisor.tick` walks an eleven-priority chain. First match wins; the
 tick writes one event and returns. This ordering is load-bearing — every
 debugging session that asks "why didn't this tick advance?" reduces to
 "which rule fired first?".
@@ -914,6 +959,20 @@ worker          clu (plan state)            notify          iMessage          op
 The whole round-trip can take minutes or days. The plan just waits —
 no process holds memory, no lease counts against the worker, and the
 operator can answer from anywhere with iMessage.
+
+**A warm path was evaluated and DECLINED (#100).** Messaging a still-running
+worker its blocker answer, instead of the cold re-dispatch in step 6, does
+not ship and should not be re-proposed without re-opening that decision.
+`clu block` releases the claim and the worker *exits* (`cmd_block` →
+`plan_store.op_add_blocker(..., release_token=…)`, which releases and records
+the question in one transaction), so at answer time there is no session left
+to message; making one linger would fight every watchdog that keys off
+`current_claim`, race the 60-minute lease against an hours-or-days blocker
+SLA, and give up what the cold respawn does for free — the 3-attempt bound
+on blocker loops, the quota-pause gate, and a fresh context window over a
+possibly-edited sub-plan. It also pollutes the very thing clu's cold-context
+model exists to keep disposable. What did ship from #100 is the live console
+above: **status and stop, not warm resume.**
 
 ## See also
 

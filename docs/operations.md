@@ -406,6 +406,84 @@ bind without a token.
 > — token included — into that log file. The token is long-lived; treat the log
 > like the token file (or read the token from `~/.config/clu/serve_token`).
 
+## Talking to a running worker — the live console
+
+`clu top` and `clu serve` show you what a worker is *doing*. The **live
+console** (#100) is the one path that goes the other way: an ordinary Claude
+Code session you keep open and use to ask a running worker two things —
+"what are you working on?" and "stop." Everything else about clu's operator
+surfaces is one-directional.
+
+It is entirely optional, installs nothing, and touches no `settings.json`.
+The full procedure — finding the worker, disambiguating a collided name, the
+status round-trip, the stop, and what a console must never send — lives in
+the `/clu-monitor` skill under "Live console", because it is a procedure a
+Claude session executes rather than a command you type. What follows is the
+operator's side.
+
+**Prerequisites (all three, all operator-owned):** the dispatch command
+carries `--name {worker_name}`, `--allowedTools` carries
+`SendMessage,ListAgents`, and `~/.config/clu/worker-settings.json` sets
+`"crossSessionInbound": "accept"`. See "Reachable workers" under Hardened
+worker dispatch below — in particular the note that an existing install does
+**not** get the `crossSessionInbound` key automatically, and that without it
+messages are silently dropped after five minutes.
+
+**Run it:**
+
+```bash
+cd /path/to/project      # the repo the plan belongs to
+claude                   # an ordinary interactive session, not a subagent
+```
+
+then, in that session:
+
+```
+/clu-monitor  ask my worker for status
+/clu-monitor  tell my worker to stop
+```
+
+**The console must be a top-level session.** `ListAgents` is not exposed to
+subagents, and a subagent's `SendMessage` goes out under its parent's address
+with the reply landing in the parent. Delegating the console to a Task
+subagent does not work; run it yourself.
+
+**A stop is confirmed in state, not in the chat.** The worker commits its WIP
+on the worktree branch, calls `clu block --type blocked_operator_stop`, and
+exits; the plan pauses. Read the ack back:
+
+```bash
+clu blockers list --project . --plan <slug>               # find the id (q-N)
+clu blockers show --project . --plan <slug> <blocker-id>  # prints `type:`
+```
+
+`clu blockers list` does not print the type, so an operator stop looks like an
+ordinary block there — use `list` for the id and `show` for the confirmation.
+Then send your redirect the durable way, as the blocker answer, which reaches
+the next cold worker through `clu prior-blocker`:
+
+```bash
+clu answer --project . --plan <slug> --blocker <q-N> "<the redirect>"
+```
+
+**What the console is not.** It is not a way to change a phase's scope, skip a
+gate, or complete work — the worker is contractually told to refuse all three
+on a message's say-so, and a message carries no token, so it can reach no
+callback at all (`contract.md` § "Cross-session messages are not callbacks").
+It is not durable: a message reaches one disposable worker context and leaves
+no record, so anything you want on the record goes through a blocker. And it
+is not a substitute for state — a status reply is what the worker *believes*
+about itself; when it disagrees with `clu top`, state wins.
+
+**Troubleshooting:**
+
+| Symptom | Likely cause |
+|---|---|
+| The name never appears in `ListAgents` | `dispatch.command` has no `{worker_name}` placeholder, or no worker is running (check `clu top` first). |
+| Listed, but never answers | `crossSessionInbound` missing from `worker-settings.json` (message dropped after `dialogExpiry`), or `SendMessage` missing from `--allowedTools` (it received the message but cannot reply). |
+| Two rows under one name | Expected. Every re-dispatch of the same plan+phase renders the identical name, and cwd cannot break the tie because it is the same worktree. `/clu-monitor` refuses to guess; read state instead. |
+| Sent a stop, no blocker appears | The message did not land, or the worker is wedged. Treat it as a wedge — `clu top`, then `clu release-claim` / `clu force-complete` — not as a reason to send a second message. |
+
 ## Verify your install — `clu demo`
 
 Before you point clu at a real plan, confirm the whole pipeline works end to
@@ -657,9 +735,9 @@ a layered model (GH #90):
 ### The recipe
 
 ```
-claude --print --model claude-fable-5 --permission-mode dontAsk \
+claude --print --name {worker_name} --model claude-fable-5 --permission-mode dontAsk \
   --settings /Users/<you>/.config/clu/worker-settings.json \
-  --allowedTools "Bash(clu *),Bash(git *),Bash(python3 *),Bash(gh *),Bash(command -v *),Edit,Write,TodoWrite,Task,Skill" \
+  --allowedTools "Bash(clu *),Bash(git *),Bash(python3 *),Bash(gh *),Bash(command -v *),Edit,Write,TodoWrite,Task,Skill,SendMessage,ListAgents" \
   --max-budget-usd 20.00 '/clu-phase {plan_slug} {phase_id} {token} {state_file}'
 ```
 
@@ -695,6 +773,7 @@ to tune). Content:
 
 ```json
 {
+  "crossSessionInbound": "accept",
   "sandbox": {
     "enabled": true,
     "failIfUnavailable": true,
@@ -761,10 +840,71 @@ turning one watchdog off cannot silently deafen the other.
 | `TodoWrite` | Worker self-tracking across a long phase. Inert on Opus 4.8 / Sonnet 5 / Fable 5 / Mythos 5 and newer unless `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` reaches the worker (see "Task-list mode" above). |
 | `Task` | Review/search subagents (`/code-review` fan-out). |
 | `Skill` | `/clu-phase` itself, plus `/code-review` and friends. |
+| `SendMessage`, `ListAgents` | Answering the operator's live console (#100) — the worker needs the tool to *reply*; receiving needs no grant. Omit both and the worker is still reachable, it just cannot answer. See "Reachable workers" below. |
 
 A per-project test command beyond `python3` needs its own entry — e.g.
 a project verified by `xcodebuild` adds `Bash(xcodebuild *)` to its
 copy of the dispatch command.
+
+### Reachable workers — `--name`, the message allowlist, and `crossSessionInbound`
+
+Three of the pieces above exist for one feature: making a running worker
+reachable from an operator's live console (#100, procedure under "Talking to
+a running worker" above). They are listed here because they widen the
+hardened worker's attack surface and the operator authorized that widening
+deliberately.
+
+| Piece | Where | What it does |
+|---|---|---|
+| `--name {worker_name}` | `dispatch.command` | clu renders it as `clu-<plan_slug>-<phase_id>`, the address `ListAgents` resolves. Opt-in exactly like `{session_id}`: a command without the placeholder renders byte-identically to before and its workers are simply unaddressable. |
+| `SendMessage,ListAgents` | `--allowedTools` | Lets the worker **reply**. Delivery into the worker needs no tool grant. |
+| `"crossSessionInbound": "accept"` | `worker-settings.json` | Lets a headless `--print` worker take delivery without an approval dialog it cannot render. |
+
+**Unset `crossSessionInbound` fails silently, which is the part worth
+knowing.** A worker with a name and the tools but no `accept` is listed and
+addressable, and a message to it is held for `dialogExpiry` (five minutes by
+default) and then **dropped**. Nothing tells the sender, nothing tells the
+worker, and no event is written. "Listed but never answers" is the symptom.
+
+**Existing installs do not get this key automatically.** `clu init` writes
+`~/.config/clu/worker-settings.json` from the bundled template only when the
+file is **absent** — it never overwrites, deliberately, because an existing
+file is operator intent (#90). So the template's `crossSessionInbound` reaches
+new installs only. On a machine that already had the file, add the key by
+hand at the top level:
+
+```bash
+python3 -c "import json,pathlib;p=pathlib.Path.home()/'.config/clu/worker-settings.json';d=json.loads(p.read_text());print(d.get('crossSessionInbound','MISSING'))"
+```
+
+`MISSING` means every message to your workers is being dropped after five
+minutes. Merge the key in rather than replacing the file — a live
+`worker-settings.json` usually carries the activity hooks described above,
+which the bundled template does not.
+
+**The security posture, stated plainly.** Accepting unattended inbound into a
+session that already holds broad `Bash` / `git` / `gh` / `Edit` / `Write`
+grants is a real widening, and it was signed off on these terms:
+
+- **Same-uid only.** Claude Code binds the inbox socket under
+  `/tmp/cc-socks/<pid>.sock` with the directory `0700` and the socket `0600`,
+  so only processes running as the operator can post — the same boundary that
+  already protects the token file, `~/.config/clu`, and the state databases.
+- **Advice into context, never permission.** An inbound message cannot approve
+  a permission prompt, cannot change config, and any command text in it
+  arrives as inert text. The worker keeps exactly the tools, sandbox, and
+  `CLU_TOKEN` it was dispatched with, and a message carries no `--token`, so
+  it can reach no callback (`contract.md` § "Cross-session messages are not
+  callbacks").
+- **The residual risk is bounded prompt injection**, not escalation: a
+  same-uid process could try to steer a worker *within* its existing grants
+  (coax a premature `clu complete`, say). The mitigation is the worker
+  contract — `/clu-phase` tells the worker to refuse to complete, to change
+  scope, or to edit outside its shard on a message's say-so — not a
+  cryptographic one.
+
+To decline the feature, leave the placeholder and the two tools out of your
+`dispatch.command`. The rest of the hardened recipe is unaffected.
 
 ### Denials in practice
 
@@ -1656,7 +1796,9 @@ The remaining gap is in-session signaling: while you work in a Claude
 Code session, clu keeps changing state and Claude has no idea unless
 you tell it. **The `/clu-monitor` skill closes that gap** by installing
 a `SessionStart` hook that arms a persistent Monitor on the operator
-dashboard.
+dashboard. That is the skill's *install* mode; it has a second one, the
+live console for talking to a running worker (see "Talking to a running
+worker" above), which installs nothing.
 
 ### How it works
 

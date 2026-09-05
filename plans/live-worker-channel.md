@@ -234,8 +234,11 @@ unix-socket change is needed — the worker's Claude *process* binds its own soc
 and replies via the tool; Bash never touches it.
 
 **Why not warm blockers (the declined path).** `clu block` releases the claim
-and the worker **exits** (`cli.py:6069` → `release_claim_and_emit`,
-`state.py:815`); at answer time there is no running worker to message. Making a
+and the worker **exits** (`cmd_block`, `cli.py:7644` →
+`plan_store.op_add_blocker(..., release_token=…)`, which releases the claim and
+records the blocker in ONE transaction — corrected at p5: the old citation
+pointed at `release_claim_and_emit`, which still exists at `state.py:782` but
+has not been on this path since the SQLite migration); at answer time there is no running worker to message. Making a
 worker linger to receive a live answer fights every watchdog (all key off
 `current_claim`), the 60-min lease vs. hours-long blocker SLA (would reap it
 mid-wait), the tick chain (would double-dispatch), and it sacrifices what cold

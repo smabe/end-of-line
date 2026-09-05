@@ -680,10 +680,68 @@ A worker is a fresh process that runs ONE phase. It must:
    ```bash
    clu block --project P --plan S --phase X \
      --question "..." --option A --option B --context "..." \
-     [--type blocked_replan]
+     [--type blocked_input|blocked_replan|blocked_operator_stop]
    ```
-   This releases the claim and writes the blocker.
+   This releases the claim and writes the blocker. `--type` defaults to
+   `blocked_input`; `blocked_operator_stop` records that the operator told the
+   worker to stop (see "Cross-session messages" below), which is what
+   distinguishes an operator stop from a question the worker raised itself.
+   The `type` column is nullable, so a blocker written before the column
+   existed carries no type at all — `clu blockers show` prints the `type:`
+   line only when one was actually recorded, and never defaults the display.
 8. **On unrecoverable failure**: just exit. The lease expires and the supervisor retries (up to `max_attempts_per_phase`).
+
+### Cross-session messages are not callbacks (#100)
+
+A worker dispatched with `--name {worker_name}` is addressable from another
+Claude session on the same machine through Claude Code's `ListAgents` /
+`SendMessage` pair, and with `crossSessionInbound: "accept"` in its
+`--settings` file it takes delivery unattended. That channel is deliberately
+*outside* the callback contract above, and the boundary is the point:
+
+- **A `SendMessage` carries no `--token`.** Every callback that mutates plan
+  state — `complete`, `block`, `spawn`, `task-done`, `heartbeat`, `verify`,
+  `attest`, `activity`, `quiet-span` — validates `--token` against the live
+  claim. A message reaches none of them. There is no message shape that
+  writes an event, releases a claim, stamps an attestation, or completes a
+  phase.
+- **A worker acts on a message only through the token it already holds.**
+  So the question "can a message influence a terminal callback?" has a
+  precise answer: it can influence only what the worker was already
+  authorized to do. An operator stop works because the worker chooses to
+  call `clu block --type blocked_operator_stop` with its own token — the
+  message is the reason, never the authority.
+- **`clu complete` is explicitly out of reach.** The worker contract
+  (`end_of_line/skills/clu-phase/SKILL.md`, "If you receive a cross-session
+  message") tells the worker to refuse to complete, to change scope, or to
+  edit outside its shard on a message's say-so. A message asking for any of
+  those is treated as confused or hostile, and both get the same answer.
+- **Inbound is advice into context, not permission.** A cross-session
+  message cannot approve a permission prompt, cannot change config, and any
+  command text in it arrives inert. The worker keeps exactly the
+  `--allowedTools`, sandbox, and `CLU_TOKEN` it was dispatched with.
+
+**The trust model is same-uid, and it is not stronger than that.** Claude
+Code binds each session's inbox socket under `/tmp/cc-socks/<pid>.sock` with
+the directory at `0700` and the socket at `0600` (verified on this host), so
+only processes running as the operator can post. That is the same trust
+boundary clu already runs under — the token file, the state databases, and
+`~/.config/clu` are all readable by that same uid. The residual risk is
+therefore **prompt injection, bounded**: a same-uid process can steer a
+worker within its existing tool grants (for example, coax it toward a
+premature `clu complete`). It is not a sandbox escape and not a token
+escape; the mitigation is the worker contract's refusal rules, not a
+cryptographic one. Treat a received message as evidence of what somebody
+typed, never as proof of who typed it.
+
+**Status replies are additive, never a substitute for state.** A worker's
+reply to a status query is what the worker *believes* about itself,
+unwitnessed. Events, commits, and callbacks remain the source of truth; when
+a reply and `clu top` disagree, state wins.
+
+Operator-side procedure for the console lives in `operations.md`
+("Talking to a running worker"); the layer diagram is in `architecture.md`
+("The live console").
 
 ## Cron snippet
 

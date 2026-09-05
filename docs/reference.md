@@ -422,7 +422,7 @@ the apply has committed.
 
 **Key types and functions**
 
-- `tick(state_path, config)` — entry point. Walks the ten-priority
+- `tick(state_path, config)` — entry point. Walks the eleven-priority
   chain (see `architecture.md`) and returns a `TickResult`.
 - `TickDelta` — the accumulated changes plus the preconditions the walk's
   decisions rested on. `plan_store.apply_tick_delta` writes all of it or
@@ -2051,11 +2051,13 @@ operator (`tick`, `status`, `pause`, `resume`, `retry`, `init`,
   Also handles the `--add-claude-md-note` / `--no-claude-md-note` pair
   that appends an idempotent autonomous-loop hint to `~/.claude/CLAUDE.md`.
 - `cmd_install_hook(args)` / `cmd_uninstall_hook(args)` — register or
-  remove the `UserPromptSubmit` hook in `~/.claude/settings.json` that
-  surfaces inbox events into the active Claude Code session. The
-  `/clu-monitor` skill is the user-facing wrapper; the CLI is the
-  underlying mechanism. Both maintain the v2 marker rows in the host
-  database.
+  remove clu's hooks in `~/.claude/settings.json`. The default surface is
+  the `SessionStart` operator dashboard; the `UserPromptSubmit` inbox hook
+  is retired and wired only under `--inbox`. The `/clu-monitor` skill's
+  install mode is the user-facing wrapper; the CLI is the underlying
+  mechanism. (That skill is not only a hook installer — it also carries
+  the live operator console, which touches no settings and shells out to
+  nothing.) Both maintain the v2 marker rows in the host database.
 - `cmd_doctor(args)` — smoke-test what a worker subprocess sees:
   prints the effective PATH (after `dispatch.build_worker_env`),
   resolves common tools (`claude`, `gh`, `git`, `python3`), and exits
