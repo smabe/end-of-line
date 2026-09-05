@@ -195,6 +195,13 @@ def render_command(
     dispatch-marker guard renders through this same helper, so a placeholder
     added here is automatically part of what the doctor check exercises —
     the two renders can't drift apart.
+
+    `{worker_name}` is DERIVED here rather than passed in, which is why both
+    call sites stayed unchanged when it was added. It needs no opt-in gate of
+    the `_template_uses_session_id` kind: generating a uuid is a side effect,
+    deriving a name is not, and `str.format` silently ignores a kwarg the
+    template never mentions — a template without the placeholder renders
+    byte-identically to before it existed.
     """
     return cmd_tmpl.format(
         plan_slug=shlex.quote(plan_slug),
@@ -203,6 +210,7 @@ def render_command(
         project=shlex.quote(project),
         state_file=shlex.quote(state_file),
         session_id=shlex.quote(session_id),
+        worker_name=shlex.quote(f"clu-{plan_slug}-{phase_id}"),
     )
 
 

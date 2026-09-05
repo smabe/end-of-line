@@ -154,5 +154,54 @@ rewrite of the phase.)*
 - `clu verify` green (includes basedpyright).
 
 ## Decisions & findings
-<!-- sealed at phase commit -->
-_pending._
+*(Sealed at phase commit, 2026-09-05.)*
+
+**Spec check** — 4/4 Work items evidenced · no unclaimed file · suite 2579 OK
+(+8) · basedpyright 0 · ruff clean · both JSON files parse.
+
+**The byte-identical regression was proved two ways**, not just asserted: a unit
+test, and an out-of-band script that re-implemented the pre-change `.format`
+call and diffed it against the new `render_command` across four templates —
+including the pre-change `examples/hardened.orchestrator.json` command read from
+`git show HEAD:`, the `{{session_id}}` escaped-brace case, and a bare `sleep 3`.
+All four identical.
+
+**Placement deviation, accepted.** This shard put every p1 test in
+`tests/test_dispatch.py`, including "worker-settings template carries
+`crossSessionInbound`". The worker put that one in
+`tests/test_init_worker_settings.py` instead, where the template's other keys
+are already asserted through the real `clu init` emission path — proving the
+shipped path rather than the file's bytes. Better than the letter of the shard;
+kept.
+
+**THREE FINDINGS FOR LATER PHASES — p1's mechanism is inert on this machine
+until two operator-owned files change. Do not treat p1 as done end-to-end.**
+
+1. **The settings template reaches NEW installs only.** `_ensure_worker_settings`
+   (`cli.py:2133-2142`) never overwrites an existing file — deliberate, from
+   #90: an existing file is operator intent. Verified: the operator's live
+   `~/.config/clu/worker-settings.json` has top-level keys `['sandbox',
+   'hooks']` and no `crossSessionInbound`. Per this shard's own Locked
+   decisions, unset means a message to a headless `-p` worker is held for
+   `dialogExpiry` (5 min) and then **silently dropped**. So a worker dispatched
+   here is listed and addressable but receives nothing. The live file is also
+   customized — it carries `hooks.PreToolUse/PostToolUse` the bundled template
+   lacks — so replacing it wholesale is wrong. A merge, or an operator edit, is
+   needed. **p5 should own the migration note; the edit itself is the
+   operator's.**
+2. **This repo's own `.orchestrator.json` has neither `{worker_name}` nor
+   `SendMessage,ListAgents`.** It is untracked machine-specific config, so p1
+   correctly did not touch it — but p2 through p5 are dispatched through it, and
+   **p4's Done criterion is driving a real worker through a status round-trip
+   and a stop.** That fails at integration unless the file is updated first.
+   Schedule the edit before p4, not during it.
+3. **A placeholder typo wedges the plan until lease expiry, silently.**
+   `render_command`'s `.format` raises `KeyError`; `dispatch_for_tick` does not
+   catch it (only the empty-template case calls `_release_with_failure`,
+   `dispatch.py:229`), so it propagates out of the cron tick as a traceback with
+   the claim already taken and the notify block at `cli.py:4437` never reached.
+   `clu doctor` will not warn: `_print_dispatch_marker_health` catches `KeyError`
+   and returns silently (`cli.py:3191-3192`). This predates p1 for
+   `{session_id}`, but p1 is what walks operators into hand-editing
+   `dispatch.command`. **Not fixed here — it is behavior beyond this phase.**
+   Parked for the operator.

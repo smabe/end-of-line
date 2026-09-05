@@ -66,6 +66,16 @@ class InitWorkerSettingsTestCase(unittest.TestCase):
         self.assertIs(data["sandbox"]["allowUnsandboxedCommands"], False)
         self.assertIn("clu *", data["sandbox"]["excludedCommands"])
 
+    def test_init_settings_accept_cross_session_inbound(self) -> None:
+        # A headless `--print` worker cannot render the inbound-message hold
+        # dialog, so an unaccepted message is held for dialogExpiry and then
+        # silently dropped. "accept" makes delivery unconditional, which is
+        # what makes a running worker reachable at all (#100).
+        rc, _ = self._init()
+        self.assertEqual(rc, 0)
+        data = json.loads(self._settings_path().read_text())
+        self.assertEqual(data["crossSessionInbound"], "accept")
+
     def test_init_prints_emission_path_and_hint(self) -> None:
         rc, stdout = self._init()
         self.assertEqual(rc, 0)

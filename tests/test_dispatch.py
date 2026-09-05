@@ -18,6 +18,7 @@ from end_of_line.config import DispatchSpec, ProjectConfig
 from end_of_line.dispatch import (
     build_worker_env,
     dispatch_for_tick,
+    render_command,
     resolved_model,
 )
 from end_of_line.supervisor import TickResult
@@ -343,6 +344,31 @@ class DispatchTestCase(CluTestCase):
         claim = st.load(self.state_path)["current_claim"]
         self.assertIsNone(claim.get("session_id"))
 
+    def test_worker_name_placeholder_reaches_the_worker(self) -> None:
+        # A command that opts in to {worker_name} receives the deterministic
+        # name `clu-<plan_slug>-<phase_id>` — the whole addressing mechanism
+        # (SendMessage routes by name, never by pid).
+        sentinel = self.project / "name.captured"
+        cfg = self._cfg(f"sh -c 'printf \"%s\" {{worker_name}} > {sentinel}'")
+        ok = dispatch_for_tick(self._result(), cfg, "t", self.state_path)
+        self.assertTrue(ok)
+        deadline = time.time() + 5.0
+        while time.time() < deadline and not sentinel.exists():
+            time.sleep(0.05)
+        self.assertTrue(sentinel.exists(), "worker_name sentinel never written")
+        self.assertEqual(sentinel.read_text(), "clu-t-a")
+
+    def test_worker_name_is_not_stamped_on_the_claim(self) -> None:
+        # Nothing reads a stamped name — the console resolves live workers
+        # through ListAgents, not through the claim. Stamping it would be a
+        # second source of truth for a value the template already carries.
+        sentinel = self.project / "name.captured"
+        cfg = self._cfg(f"sh -c 'printf \"%s\" {{worker_name}} > {sentinel} && sleep 3'")
+        ok = dispatch_for_tick(self._result(), cfg, "t", self.state_path)
+        self.assertTrue(ok)
+        claim = st.load(self.state_path)["current_claim"]
+        self.assertNotIn("worker_name", claim)
+
     def test_healthy_spawn_emits_coolant_start(self) -> None:
         """A worker that survives the fast-fail window emits agent-start."""
         from unittest import mock
@@ -425,6 +451,65 @@ class DispatchTestCase(CluTestCase):
         self.assertEqual(argv[3], "claude --print '/clu-phase t'")
         self.assertEqual(len(argv), 4)
         self.assertNotEqual(kwargs.get("shell"), True)
+
+
+class RenderCommandWorkerNameTestCase(unittest.TestCase):
+    """Unit tests for the `{worker_name}` placeholder — pure render, no I/O."""
+
+    def _render(self, tmpl: str, *, plan_slug: str = "t", phase_id: str = "a") -> str:
+        return render_command(
+            tmpl,
+            plan_slug=plan_slug,
+            phase_id=phase_id,
+            token="tok",
+            project="/proj",
+            state_file="/proj/plans/.orchestrator/t.state.json",
+            session_id="sid",
+        )
+
+    def test_worker_name_substitutes_deterministic_name(self) -> None:
+        self.assertEqual(
+            self._render("claude --name {worker_name} --print x"),
+            "claude --name clu-t-a --print x",
+        )
+
+    def test_worker_name_is_shlex_quoted_like_every_other_placeholder(self) -> None:
+        # validate_slug keeps shell metacharacters out of real slugs; the
+        # quoting is parity with the other placeholders, not a lone guard.
+        self.assertEqual(
+            self._render("--name {worker_name}", plan_slug="a b"),
+            "--name 'clu-a b-a'",
+        )
+
+    def test_same_plan_and_phase_render_the_same_name(self) -> None:
+        # Re-dispatch (lease expiry, blocker resume) re-renders an IDENTICAL
+        # name. Guaranteed, not an edge case — p4 owns picking the live one.
+        first = self._render("--name {worker_name}")
+        second = self._render("--name {worker_name}")
+        self.assertEqual(first, second)
+
+    def test_template_without_placeholder_renders_byte_identical(self) -> None:
+        # The regression that would otherwise go unnoticed: this phase edits
+        # the dispatch config used to launch every later phase's worker. A
+        # template that never mentions {worker_name} must render exactly as
+        # it did before the placeholder existed.
+        tmpl = (
+            "claude --print --session-id {session_id} "
+            "'/clu-phase {plan_slug} {phase_id} {token} {state_file}' "
+            "--add-dir {project}"
+        )
+        self.assertEqual(
+            self._render(tmpl),
+            "claude --print --session-id sid "
+            "'/clu-phase t a tok /proj/plans/.orchestrator/t.state.json' "
+            "--add-dir /proj",
+        )
+
+    def test_unknown_placeholder_still_raises(self) -> None:
+        # `{worker_name}` renders; a typo must not silently render empty.
+        with self.assertRaises(KeyError):
+            self._render("--name {workername}")
+
 
 class ResolvedModelTestCase(unittest.TestCase):
     """Unit tests for `dispatch.resolved_model` — pure parser, no I/O."""
