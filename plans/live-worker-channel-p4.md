@@ -7,7 +7,9 @@ starts the console. SKILL.md edit, no Python.
 ## Locked decisions
 
 - **The console is a resident Claude session, not a hook.** Today
-  `clu-monitor/SKILL.md` installs a `UserPromptSubmit` hook (SKILL.md:15) — that
+  `clu-monitor/SKILL.md` installs a `SessionStart` hook (`SKILL.md:13-17`; the
+  `UserPromptSubmit` inbox surface is retired and opt-in behind `--inbox`, per
+  the project's locked config decisions) — that
   stays. This adds a distinct *console mode*: guidance for a live session that
   talks to workers. Keep the two clearly separated in the skill (hook install vs.
   live console); do not conflate — the hook is durable notification wiring, the
@@ -30,11 +32,17 @@ starts the console. SKILL.md edit, no Python.
 ## Work
 
 - `end_of_line/skills/clu-monitor/SKILL.md`: add a "Live console" section:
-  - how to find clu workers: `ListAgents` → rows named `clu-<plan>-<phase>`;
-    cwd disambiguation.
+  - how to find clu workers: `ListAgents` → rows named `clu-<plan>-<phase>`.
+    **CORRECTED at resume 2026-09-05:** this bullet said "cwd disambiguation",
+    contradicting this shard's own Locked decision that "cwd does not
+    disambiguate here (a re-dispatch runs in the same cwd)". The Locked
+    decision is right. Disambiguate by recency plus a liveness cross-check,
+    never by cwd.
   - status: `SendMessage` "report status" to the worker's name; read the reply.
-  - stop: `SendMessage` "stop now: commit WIP and block with --operator-stop" to
-    the worker; then confirm via `clu blockers show` (the durable ack, p2) that
+  - stop: `SendMessage` "stop now: commit WIP and block" to the worker — the
+    message says WHAT to do, never which flag; p3's SKILL.md already tells the
+    worker the exact callback, and a console that dictates flags goes stale when
+    they change. Then confirm via `clu blockers show` (the durable ack, p2) that
     the plan paused with a `blocked_operator_stop` blocker.
   - live-worker targeting: resolve a `clu-<plan_slug>-<phase_id>` name to the
     LIVE worker (most-recent row + liveness cross-check against
@@ -64,10 +72,12 @@ starts the console. SKILL.md edit, no Python.
   `clu blockers list`.** p2 added the type to `show` only — that is what its
   Work named. `cmd_blockers_list` (`cli.py:7834-7856`) prints id, phase,
   asked-at, question and options, with no type, so a console that polls `list`
-  will see an operator-stop rendered identically to a design question. Either
-  read `show` per id, or add the type to `list` as part of this phase and say
-  so. Raised at p2's review and routed here deliberately: p4 owns the console
-  that consumes the ack, so p4 decides the surface it reads.
+  will see an operator-stop rendered identically to a design question.
+  **DECIDED for p4, 2026-09-05: the console reads `clu blockers show <id>`, and
+  `cmd_blockers_list` is NOT changed.** The console already holds the blocker id
+  (from state, or the `phase_blocked` event), `show` renders the type today, and
+  changing `list` would alter a surface operators use for everything — which p2
+  deliberately scoped out. Do not add the type to `list` in this phase.
 - **`blocked_replan` is write-only.** p2's implementer grepped every
   `BLOCKER_*` site: the only consumers of a blocker's type are the writer chain
   and what p2 just added. If the console branches on type, it is the first
@@ -77,7 +87,8 @@ starts the console. SKILL.md edit, no Python.
 
 - **Observable (end-to-end):** from a console session, discover a live clu worker
   by its `clu-<plan>-<phase>` name, run a status round-trip (ask → reply), then
-  stop it (message → worker commits + `clu block --operator-stop` → plan pauses),
+  stop it (message → worker commits + `clu block --type blocked_operator_stop`
+  → plan pauses),
   and confirm the `blocked_operator_stop` blocker via `clu blockers show`. One continuous
   demonstration, captured (transcript or a written run log naming each step's
   observed result).
