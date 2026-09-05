@@ -95,5 +95,74 @@ starts the console. SKILL.md edit, no Python.
 - Reference check clean (doc-only diff).
 
 ## Decisions & findings
-<!-- sealed at phase commit -->
-_pending._
+*(Sealed at phase commit, 2026-09-05.)*
+
+**Spec check** — every Work item evidenced · three edits outside the Work list,
+all in the same file, all reported (below) · `skills_manifest.json` regenerated
+as p3's finding predicted · suite 2588 OK, unchanged.
+
+**THE SHARD'S CENTRAL ASSUMPTION WAS WRONG: adding a section was not enough,
+because the skill exits before reaching it.** Workflow step 1's installed branch
+read "Exit. Do NOT touch settings.json." On any machine where the hook is
+already installed — the normal case, including the operator's — an operator
+invoking `/clu-monitor` to reach a worker would hit that exit and never see the
+console. Fixed with two routing edits the Work list does not name: a "two modes"
+paragraph before `## Workflow`, and an exception clause on step 1's exit. A
+phase that shipped the section without them would have passed its own spec check
+and delivered nothing reachable.
+
+**Frontmatter `description` gained a clause** ("Also use when the operator wants
+to talk to a running clu worker…"). This is a trigger-surface change the phase
+does not name — accepted at review for the same reason as the routing edits:
+without it the skill does not fire for "ask my worker for status", and the
+feature is unreachable by the words an operator would actually use.
+
+**The `SendMessage` schema supplied the disambiguation mechanism the shard only
+gestured at.** Every `ListAgents` row leads with `name [ref]`; a bare name
+delivers only when it matches one live agent; the `[ref]` suffix is the
+addressing form for a duplicated name, and a ref not just read from a listing
+will not resolve. Rows also carry a busy/idle flag. p1's "address by the
+listing's identifier" is real and is now written concretely.
+
+**Recorded contradiction, unresolved — the end-to-end run should settle it.**
+`SendMessage`'s contract says "A listed peer is alive and will process your
+message." p1's locked decision and this shard both assume a dead worker's
+registration can linger, which is the whole reason for the liveness
+cross-check. Both cannot be strictly true. The text keeps the plan's assumption
+because it is the safe direction and costs one command — but note the
+implication: if the listing never shows dead sessions, two rows under one name
+are two LIVE sessions, and the refuse-on-ambiguity rule matters more, not less.
+
+**The "most-recently-started row" tiebreak is not grounded.** Neither p1's
+findings nor the `SendMessage` schema says a `ListAgents` row exposes a start
+time or is ordered by recency. Written as a preference to apply *when the
+listing offers one*, corroborated by busy/idle, with the **refusal** as the
+load-bearing rule rather than an assertion about a field that may not exist.
+
+**`ListAgents` is not exposed to subagents**, and a subagent's `SendMessage`
+goes out under its parent's address with replies landing in the parent. So the
+console is necessarily a top-level operator session. The shard does not decide
+this, so it is not written as a rule — p5 should state it.
+
+**Reference check (doc-hatch; no source files) — clean.** Verified by running
+each: `clu blockers show` takes the id positionally (`--project`/`--plan` are
+flags); `clu answer --blocker <q-N> "<text>"` matches; `clu release-claim` and
+`clu force-complete` both exist; `cmd_blockers_show` prints `type:` only when
+truthy and `cmd_blockers_list` prints no type, so "use `list` for the id and
+`show` for the confirmation" is exactly right.
+
+**The fence harness constrained the examples.** `tests/test_skill_fences.py`
+EXECUTES every bash fence tagged `<!-- skilltest -->`. Every fence added here
+carries `<slug>`/`<blocker-id>` placeholders, so none is tagged — deliberate,
+not an oversight.
+
+**Staleness grep clean.** `rg -n "clu-monitor" end_of_line/skills docs` found
+nothing the hook/console split makes stale; the cross-references in
+`clu-plan/SKILL.md` and the docs all describe the hook path, which is unchanged
+and additive-only. p3's forward reference at `clu-phase/SKILL.md:100` is now
+true, which retires the carry-in above.
+
+**For the master at ship:** `plans/live-worker-channel.md` still says
+`clu block --operator-stop` at lines 41, 199, 231 and 266. The flag does not
+exist. Nothing stale propagated into the skill text, because the locked decision
+has the console name no flag at all.

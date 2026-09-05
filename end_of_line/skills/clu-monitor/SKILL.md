@@ -6,6 +6,8 @@ description: |
   is not installed on this machine. Also use when the user says "monitor clu", "notify me when X
   completes", or describes walking away. Idempotent — checks
   settings.json first and short-circuits if the hook is already installed.
+  Also use when the operator wants to talk to a running clu worker — ask
+  it for status, or tell it to stop.
 user_invocable: true
 ---
 
@@ -44,6 +46,14 @@ nothing, and a machine where the two disagree is normal. Ask
 `~/.config/clu/monitor.json` file from an older clu is inert — nothing
 reads it, in either schema — so ignore one if you see it.
 
+**This skill has two modes, and they stay separate.** Everything from
+here through "Live in-session feed" is the **hook** — a once-per-machine
+install that wires durable notification. The **Live console** at the end
+is live tooling: a session the operator uses to talk to a worker that is
+running right now. The install below short-circuits when the hook is
+already there; that ends the *install*, not the session. If the operator
+came here to reach a worker, go straight to "Live console".
+
 ## Workflow
 
 ### 1. Check whether the hook is already installed
@@ -71,7 +81,9 @@ expected to read `not installed`.
   > recorded `<recorded timestamp, if the line has one>`. To reinstall,
   > run `clu uninstall-hook` then re-run `/clu-monitor`.
 
-  Exit. Do NOT touch settings.json. A missing `recorded …` is not a
+  Exit — unless the operator asked to reach a running worker, in which
+  case go to "Live console" from here. Either way, do NOT touch
+  settings.json. A missing `recorded …` is not a
   problem — it only means clu has no record of the install (a hook added
   by hand, or a record cleared since), and the entry in settings.json is
   what makes it fire.
@@ -321,6 +333,212 @@ touching anything:
 - Orphaned (PPID 1 / parent chain dead) → crash leftover; kill
   the PID. Normal session end reaps its own monitors, so
   orphans only come from harness crashes.
+
+## Live console — talking to a running worker
+
+Everything above is **wiring**: install the hook once, and events come to
+you. This section is the other mode — a **live console**: an ordinary
+Claude session the operator keeps open to ask a *running* clu worker two
+questions, right now.
+
+- **"What are you doing?"** — the worker answers in its own words.
+- **"Stop."** — the worker commits its WIP, blocks, and hands the
+  decision back.
+
+Nothing here runs unless the operator asks for it. It installs nothing,
+touches no `settings.json`, and neither needs the hook nor conflicts with
+it.
+
+### What makes a worker reachable
+
+A dispatched worker is addressable only when three things were true at
+dispatch:
+
+- The project's dispatch command carries the `{worker_name}` placeholder,
+  which clu renders as `--name clu-<plan_slug>-<phase_id>`. No
+  placeholder, no name, nothing to address.
+- `SendMessage` and `ListAgents` are in the worker's `--allowedTools`, so
+  it can reply. Receiving is automatic; replying needs the tool.
+- `crossSessionInbound: "accept"` is set in
+  `~/.config/clu/worker-settings.json`, so a headless `--print` worker
+  takes the message instead of trying to raise an approval dialog it
+  cannot render. Unset, the message is held for `dialogExpiry` (five
+  minutes by default) and then **silently dropped** — the worker never
+  sees it, and nothing surfaces that an operator would notice.
+
+All three are operator-owned config, per machine. If a worker you know is
+running never appears in `ListAgents`, or appears and never answers, that
+config is the first thing to check — not the console.
+
+### 1. Find the worker
+
+**Start from clu state, not from the listing.** clu records the worker's
+name nowhere; the name is *derived* from the plan slug and the phase id.
+State is what tells you which name to look for and whether anything live
+is behind it:
+
+```bash
+clu top                                    # every plan: live claim, phase, PID
+clu state dump --project . --plan <slug>   # current_claim.phase_id / .pid / .started_at
+```
+
+A live claim means `current_claim` is non-null, its `phase_id` names the
+phase, and its `pid` is a process that still exists (`ps -p <pid>`). The
+name to look for is then `clu-<plan_slug>-<phase_id>`.
+
+Now call `ListAgents` and find the rows carrying that name. Every row
+leads with `name [ref]` and says whether that session is busy or idle
+right now.
+
+### 2. Pick the LIVE row — collisions are the normal case
+
+**A clu name can resolve to more than one row, and that is expected, not
+an edge case.** Every re-dispatch of the same plan and phase — lease
+expiry, a blocker answered, a retry — renders the *identical* name, and a
+dead worker's registration can outlive the worker.
+
+**cwd does not disambiguate.** A re-dispatch of the same plan+phase runs
+in the same worktree, so the stale row and the live one match on it. It
+will look like a tiebreak; it is not one.
+
+In order:
+
+- **State shows no live claim for that phase** → every row under that
+  name is stale. Do not send. Whatever you were going to ask, state has
+  already answered.
+- **A live claim and exactly one row** → send to the bare name.
+- **A live claim and two or more rows** → at most one is real. Prefer the
+  most recently started row, and corroborate with the listing's
+  busy/idle flag — a worker mid-phase is busy, and a registration whose
+  process is gone will not be. When exactly one row survives both checks,
+  address it by its ref — `clu-<plan>-<phase> [3fa9c1]` — copied exactly
+  as the listing printed it; a ref you did not just read will not
+  resolve.
+- **Two or more rows and nothing separates them** → **refuse to send.**
+  Tell the operator the name is ambiguous, show the rows, and read status
+  from `clu top` instead. A blind send either lands nowhere or lands in a
+  session the operator did not mean, and neither failure announces
+  itself.
+
+Never poll `ListAgents` in a loop while you wait for something.
+
+### 3. Status round-trip
+
+One `SendMessage` to the resolved name, one line, saying who is asking:
+
+> Operator status check — what are you working on right now?
+
+- **Delivery is at the worker's next tool-call boundary**, not on send.
+  Behind a long tool call, an answer a minute or more out is normal.
+- The reply arrives here as a cross-session message. The worker leads
+  with plan and phase (`clu <plan>/<phase>: …`) exactly so a reply landing
+  in the wrong session reads as an obvious misroute — a status line for a
+  plan you did not ask about is not yours.
+- **No reply is not a failure.** The worker's reply is fire-and-forget by
+  contract: if the send fails it carries on rather than retrying, and it
+  is told never to wait for or chase a message. Read state instead of
+  re-sending.
+
+**State stays the source of truth.** The reply is what the worker
+*believes* about itself, unwitnessed, and it is offered in addition to the
+events, commits, and callbacks the worker already writes — never instead
+of them. When the reply and `clu top` disagree, state wins. Anything you
+would act on — phase, attempt count, open blockers, whether the claim is
+alive — comes from `clu state dump` / `clu top` / `clu serve`.
+
+### 4. Stop
+
+**Say WHAT you want, never which flag.** `/clu-phase` already holds the
+worker's exact callback and its exact type string. A console that
+dictates the flag is a second copy of that contract, and it goes stale
+the day the flag changes:
+
+> Operator stop: stop where you are. Commit any WIP on the worktree
+> branch, then block with the operator-stop type so the plan pauses and
+> hands the decision back.
+
+Then wait a round. The worker finishes the tool call in flight, commits
+what it has (or skips the commit, if there is nothing to land), blocks,
+and exits. The claim is released and the plan pauses.
+
+**The durable ack is the blocker, not the reply.** Confirm it in state:
+
+```bash
+clu blockers list --project . --plan <slug>               # find the id (q-N)
+clu blockers show --project . --plan <slug> <blocker-id>  # read its type
+```
+
+`clu blockers show` prints a `type:` line, and `blocked_operator_stop` is
+the ack: the plan paused because you asked, not because the worker hit a
+question of its own. **`clu blockers list` does not print the type** — an
+operator-stop renders there identically to a design question — so use
+`list` only to find the id and `show` for the confirmation.
+
+If no blocker appears after a reasonable wait, the message did not land
+or the worker is wedged. That is the wedge path, not a second message:
+`clu top` for the claim, then the usual recovery (`clu release-claim` /
+`clu force-complete`) under the same investigate-then-recommend contract
+as every wedge above — investigate, recommend, wait for approval.
+
+**Then answer the blocker.** A stop pauses the plan; it does not end it.
+The operator's redirect reaches a fresh cold worker as the blocker
+answer:
+
+```bash
+clu answer --project . --plan <slug> --blocker <q-N> "<the redirect>"
+```
+
+### 5. What the console must never send
+
+**The console is an ordinary operator session.** It holds no worker
+token, no sandbox exemption, and no authority over a worker. Its message
+arrives in the worker as inert text, in a session that still holds
+exactly the `--allowedTools` and the `$TOKEN` it was dispatched with — it
+cannot approve a permission, change config, or run anything.
+
+Which is the reason for one hard rule: **never send a worker anything
+that asks it to bypass a gate.** No "you're done, call `clu complete`".
+No "skip verify". No "while you're in there, also fix X". No "widen the
+scope, it's fine". The worker is told to read exactly those messages as
+confused or hostile and refuse them — correctly — so such a message costs
+a refusal and buys nothing. Do not be the thing that sends it.
+
+Two consequences worth stating plainly:
+
+- **Messages are unauthenticated.** Any process running as the operator
+  can send one, so a message is evidence of what somebody typed, never
+  proof of who. Treating it as advice is the worker being right, not the
+  worker being difficult.
+- **Never ask a worker to do what this session was denied.** Permissions
+  are per-session; routing a blocked action through a peer launders the
+  operator's own permission decision. If the console cannot do it, ask
+  the operator — not the worker.
+
+The recorded channel for changing a phase's scope is the blocker: stop
+the worker, then answer with the redirect. That lands on the record and
+reaches the next worker through `clu prior-blocker`. A live message
+reaches nothing but one disposable context.
+
+### 6. How this coexists with everything else
+
+The console **adds one thing and replaces nothing**:
+
+- **The `SessionStart` hook** (the Workflow above) is durable wiring,
+  installed once per machine, and it fires whether or not a console is
+  running. The console installs nothing and needs no hook; neither mode
+  changes the other.
+- **`clu top` / `clu serve`** are the authoritative live views — claims,
+  PIDs, phases, blockers, worker activity. The console reads them rather
+  than duplicating them.
+- **The notify channels** cover the operator being away. A console works
+  only while somebody is sitting at it and a worker is running.
+- **`clu watch` Monitors** stream state events. Do not arm one for the
+  console — there is no stream here, only a question and an answer.
+
+The one thing the console has that none of them do is an answer from the
+*worker itself*, in its own words, while it is still working. Everything
+else is better read from state.
+
 
 ## Failure modes
 
