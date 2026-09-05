@@ -281,6 +281,13 @@ ends up claiming credit for behavior it never checked.
 
 ## Parking lot
 
+**Dispositioned at ship, 2026-09-04: KEPT OPEN, not filed.** The item below is
+real and still true after this ship. It is NOT filed as a GitHub issue because
+filing external issues needs the operator's explicit say-so; it is surfaced to
+them in the session report instead, so they can decide between filing it,
+folding it into a later diff, or dropping it.
+
+
 - **The `log=` (n=60) and `cmd=` (n=80) truncations are pinned by no test.**
   Evidence: `watch.py:210` and `watch.py:230` are the only two `_trunc` calls
   passing an explicit bound, and a grep of `tests/` for either number returns

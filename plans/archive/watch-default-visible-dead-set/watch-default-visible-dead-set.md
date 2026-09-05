@@ -246,6 +246,18 @@ plan. The existing test file already builds events as plain dicts.
 
 ## Parking lot
 
+**Dispositioned at ship, 2026-09-04: DROPPED — the item is self-defeating.**
+It asked for a guard that every `_FORMATTERS` entry is "deliberately classified
+(in `_VERBOSE_ONLY`, or knowingly default-visible)". After this plan there is no
+knowingly-default-visible list — deleting it is what the plan did — so the guard
+would have to reintroduce the exact frozenset just removed, and the next
+contributor would be back to believing set membership controls visibility. The
+operator-side sibling (`tests/test_watch_operator_filter.py:294-295`) works
+because `_OPERATOR_VISIBLE` is genuinely read; there is no equivalent to hang
+this one on. If the drift it was aimed at ever bites again, the answer is a test
+that renders each formatter-bearing event through `project_event`, not a set.
+
+
 - **A guard asserting every event type with a `_FORMATTERS` entry is
   deliberately classified** (in `_VERBOSE_ONLY`, or knowingly default-visible).
   Evidence it would catch something real: `EVENT_PLAN_ABANDONED` reached the
