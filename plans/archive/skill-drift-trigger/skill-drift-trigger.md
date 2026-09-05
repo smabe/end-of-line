@@ -1,6 +1,6 @@
 # skill-drift-trigger — clu keeps its own installed skills current
 
-## Phase map  *(every phase, one block — the ARC and the GATES, never the work detail)*
+## Phase map
 
 **Phase p1 — isolate `HOME` in the test harness**  *(prerequisite gate)*
 - Enters when: start here. Nothing that writes under `~/.claude/` may land before this.
@@ -26,7 +26,7 @@
 - If it fails: no gate — this is the last phase; revert the wiring and the plan ships nothing user-visible.
 - Shard: `plans/skill-drift-trigger-p4.md`
 
-## Status & cold-start  *(which phase is NEXT)*
+## Status & cold-start
 **Approval: APPROVED 2026-08-19**
 **Authored at: a624085**
 
@@ -105,7 +105,7 @@ p1's decisions, kept for the record:
 - **`clu-phase` is not renamed, moved, or namespaced** by any phase of this plan. *Peer-set safety:* it is singled out from the other four bundled skills because it is the only one whose name appears in machine-read config on disk — each project's `.orchestrator.json` dispatch template — so renaming it changes behaviour for existing installs in a way renaming a human-typed skill does not.
 - **No retirement of `clu install-skill`.** It stays the explicit path, including its `--force` behaviour; this plan adds an automatic path beside it.
 
-## Files touched (overview)
+## Files touched
 
 - `tests/__init__.py` — P1 — patch `HOME` into the existing environment patcher; add the real-home canary helper.
 - `end_of_line/skill_sync.py` — P2 (new), P3, P4 — the scan/classify/repair module.
@@ -120,7 +120,7 @@ p1's decisions, kept for the record:
 - `tests/test_home_isolation.py` — P1 (new) — the harness-isolation guard tests.
 - `docs/reference.md` — P4 — per-module public surface for `skill_sync`.
 
-## Background findings  *(cross-phase research ONLY)*
+## Background findings
 
 - **clu never creates a symlink.** `grep -rn 'symlink_to\|os.symlink' end_of_line/` returns nothing. So the install guard's stated reason at `end_of_line/cli.py:2390-2391` — refusing a target that is not "a symlink clu owns" — names a category that cannot exist. The branch that skips the refusal fires only on symlinks the *operator* made, which is the most permissive path guarding the most dangerous case. This is why the exclusion is re-keyed on the filesystem property.
 - **A symlinked parent directory defeats leaf-level symlink checks.** For `~/.claude/skills/plan/SKILL.md` the symlink is the parent, so `target.is_symlink()` is `False` while `target.exists()` is `True` (probed this session). `cli.py:2394-2399` detects it and only warns, then `unlink()` + `write_bytes()` writes into the operator's other git repo. Any automatic path must refuse, not warn.
@@ -130,7 +130,7 @@ p1's decisions, kept for the record:
 - **The canonical atomic write in this repo is `state.save_atomic`** (`end_of_line/state.py:601-613`): `mkstemp(dir=target.parent)` → write → `flush` → `os.fsync` → `os.replace`. `webserver.py:143-152` uses the same shape *without* fsync — do not copy that one. `os.replace` onto a symlinked leaf replaces the link rather than writing through it, which is strictly better than unlink-then-write and leaves no window where the file is absent.
 - **The reuse specialist's trigger was checked and does not fire.** `end_of_line/skill_sync.py` is a new module, but it mirrors no existing one: it follows the shape of the small single-purpose modules (`quota.py`, `coolant.py`, `inbox.py`), which exist and were read. The specialist's numeric thresholds (a block ≥30 lines, ≥3 near-verbatim methods) were NOT measured against them — the module does not exist yet to measure. If p2's implementation ends up mirroring one of those files, the trigger fires then and the recommendation is owed at that point.
 
-## Done criteria  *(plan-level — the whole feature's exit, NOT a copy of per-phase criteria)*
+## Done criteria
 
 - Full suite green via `python3 -m unittest discover -s tests` — the project's canonical gate, run at every phase commit and once at plan end.
 - `clu verify` passes, including basedpyright, which `scripts/partest.py` does not run.
@@ -138,7 +138,7 @@ p1's decisions, kept for the record:
 - The developer's real `~/.claude/skills/` is byte-identical before and after a full suite run.
 - `docs/reference.md` carries the `skill_sync` public surface.
 
-## Open decisions for approval  *(not settled — these go to the operator at the approval gate)*
+## Open decisions for approval
 
 - **Replacing the name-based exclusion with a symlink check.** The plan drops `VENDORED_SKILLS` as the write-safety guard and protects any skill whose path passes through a symlink instead. Drafted with the research recommendation as the default; it changes which files clu may overwrite, so it is the operator's to overturn.
 - **The wording of the one-line summary.** `skills: updated clu-plan · left alone: audit-skill (edited locally)` is user-visible copy with no operator sign-off. Drafted as shown; say the word and it changes.
