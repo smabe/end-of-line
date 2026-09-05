@@ -21,7 +21,7 @@ the worker to use it).
   prior-attempt sidecar. A typed marker is checkable; pattern-matching the
   question string is not.
 - **Stop = block, not complete.** `clu complete` with no commits enforces the
-  verify/simplify gates (`cli.py:4736-4823`) — wrong for a mid-work stop. `block`
+  verify/simplify gates (`cmd_complete`, `cli.py:5370-5480`) — wrong for a mid-work stop. `block`
   bypasses gates and pauses the plan for the operator's redirect (delivered as
   the blocker answer). This is the user-facing "stop" semantic surfaced at
   approval.
@@ -34,12 +34,12 @@ the worker to use it).
   (grep `BLOCKER_INPUT` usage).
 - `end_of_line/cli.py`: `clu block` gains `--operator-stop` (a flag that sets
   `blocker_type=BLOCKER_OPERATOR_STOP`; mutually consistent with the existing
-  `--question`/options args). Thread through `cmd_block` (`cli.py:6069`) into
+  `--question`/options args). Thread through `cmd_block` (`cli.py:7644`) into
   `add_blocker`.
-- `end_of_line/cli.py`: `clu blockers show` (`cmd_blockers_show`, `cli.py:6226`)
+- `end_of_line/cli.py`: `clu blockers show` (`cmd_blockers_show`, `cli.py:7859`)
   renders the type so an operator-stop is visible; if the prior-attempt sidecar
-  (`_last_termination_reason` at `dispatch.py:498`, written via
-  `_maybe_write_attempt_context` at `dispatch.py:580`) enumerates termination
+  (`_last_termination_reason` at `dispatch.py:443`, written via
+  `_maybe_write_attempt_context` at `dispatch.py:525`) enumerates termination
   reasons, add the operator-stop case there so a resuming worker sees "prior
   attempt was stopped by operator", not a bare block.
 - Tests (TDD, AAA, factory helpers): `clu block --operator-stop` records

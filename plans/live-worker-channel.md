@@ -17,7 +17,44 @@
      this session (scratchpad path component); per /plan step 6 single-source
      doubt → omit, DRAFT freeze stays repo-wide. -->
 
-NEXT: **p1** — read `plans/live-worker-channel-p1.md` FIRST.
+**p1 SHIPPED** — `471bb0d`.
+
+**Spec check at p1** — 4/4 Work items evidenced · none unclaimed · suite 2579 OK
+(+8) · 1 placement deviation accepted (the settings-template assertion went to
+`tests/test_init_worker_settings.py`, where it proves the real `clu init`
+emission path rather than the file's bytes).
+
+**Downstream sweep at p1** — p2 re-anchored, 5 line hints corrected: `cmd_block`
+`:6069`→`:7644`, `cmd_blockers_show` `:6226`→`:7859`, `_last_termination_reason`
+`dispatch.py:498`→`:443`, `_maybe_write_attempt_context` `:580`→`:525`, and the
+verify/simplify gate `cli.py:4736-4823`→`cmd_complete`, `cli.py:5370-5480`. Every
+symbol still exists; the drift is from `sqlite-migration`, not from p1. p3, p4,
+p5 opened and clean — p1 renamed nothing and removed no affordance they depend
+on; it only ADDED a placeholder, so no shard's text was falsified. Code: p1
+pinned nothing that an earlier phase built a fallback for (there is no earlier
+phase).
+
+NEXT: **p2** — read `plans/live-worker-channel-p2.md` FIRST.
+
+Binding decisions carried inline for p2: "stop now" = the worker commits WIP and
+calls `clu block --operator-stop` (block-and-wait for operator direction), NOT
+release-and-auto-respawn — signed off at approval, do not re-surface. The new
+blocker TYPE goes in `cli.py`/`state.py`; `clu blockers show` must display it.
+p2 adds no new module.
+
+**THREE OPEN FINDINGS from p1 that later phases depend on** (full text in
+`plans/live-worker-channel-p1.md` `## Decisions & findings`):
+1. p1's `crossSessionInbound` reaches NEW installs only — `_ensure_worker_settings`
+   never overwrites an existing file (#90, deliberate). The operator's live
+   `~/.config/clu/worker-settings.json` lacks the key, so a worker dispatched
+   here is addressable but receives nothing (held 5 min, then dropped).
+2. This repo's own `.orchestrator.json` has neither `{worker_name}` nor
+   `SendMessage,ListAgents`. **p4's Done criterion — driving a real worker
+   through a status round-trip and a stop — cannot pass until it does.** Fix
+   before p4, not during it.
+3. A placeholder typo raises `KeyError` out of `render_command` with the claim
+   already taken; nothing catches it and `clu doctor` stays silent. Parked,
+   operator's call — it is behavior beyond this plan.
 
 **p1's probe gate is CLEARED by the operator, 2026-09-05.** Asked whether the
 stage-zero probe had been re-run against the real dispatch path — p1's Done
