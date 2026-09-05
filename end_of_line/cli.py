@@ -2665,7 +2665,9 @@ def cmd_install_skill(args) -> int:
 
     # Pre-flight: every target is checked before any write. A non-symlink
     # collision aborts the whole run so install-skill is atomic — the
-    # operator never sees a half-installed state.
+    # operator never sees a partial write of the set that survived the
+    # pre-flight. (An escaping skill is dropped from that set here, not
+    # written and rolled back, so it is not a partial state.)
     skills_root = (Path.home() / ".claude" / "skills").resolve()
     plans = []
     # Every escape is collected before any is reported. The loop already
@@ -2680,9 +2682,10 @@ def cmd_install_skill(args) -> int:
         # written to. A symlinked DIRECTORY is different — the write lands
         # in whatever repo it points at, which is the operator's, not clu's.
         # Collected rather than returned on, and checked before the
-        # regular-file branch so an escape is refused on its own terms
+        # regular-file branch so an escape is recognised as an escape
         # instead of being misreported as a collision that --force would
-        # resolve — here --force resolves nothing.
+        # resolve — here --force resolves nothing, and the skill is skipped
+        # rather than refused.
         landing = target.parent.resolve()
         if landing != skills_root and skills_root not in landing.parents:
             escaped.append((name, target.parent, landing))
@@ -2701,27 +2704,26 @@ def cmd_install_skill(args) -> int:
         plans.append((name, bundled, target, exists))
 
     if escaped:
-        lines = "\n".join(
-            f"  {name}: {parent} resolves to {landing}" for name, parent, landing in escaped
-        )
-        blocked = {n for n, _, _ in escaped}
-        installable = [n for n in skills_to_install if n not in blocked]
-        # Always end on something the operator can actually run. With a
-        # multi-skill run that means naming the ones that WOULD install;
-        # with `--only <one>` that escaped there is no such list, so point
-        # at the flag generically rather than at nothing.
-        rest = (
-            "; install the others with " + ", ".join(f"--only {n}" for n in installable)
-            if installable
-            else "; --only <name> installs a different skill"
-        )
-        return _die(
-            ExitCode.STATUS_TRANSITION,
-            f"refusing to install {len(escaped)} skill(s) that resolve outside "
-            f"{skills_root}; clu will not write into another checkout:\n{lines}\n"
-            f"Remove the symlink(s) if you want clu's copy{rest}. "
-            f"No skills were installed.",
-        )
+        # Named on stderr, one line each, so `--dry-run`'s plan on stdout
+        # stays parseable. A bare `skipped ` token rather than `warning: `
+        # or `error: `: on a machine with skills vendored from another repo
+        # a skip is the expected steady state every run, and labelling the
+        # expected outcome a warning is the noise this exists to remove.
+        for name, parent, landing in escaped:
+            print(
+                f"skipped {name}: {parent} resolves to {landing}, outside "
+                f"{skills_root} — clu will not write into another checkout",
+                file=sys.stderr,
+            )
+        # Skipping is only a partial outcome while something else installs.
+        # `--only <escaping name>` honors no part of the request, so exiting
+        # 0 there would report success for a no-op.
+        if not plans:
+            return _die(
+                ExitCode.STATUS_TRANSITION,
+                f"nothing to install: every requested skill resolves outside "
+                f"{skills_root}. Remove the symlink(s) if you want clu's copy.",
+            )
 
     if args.dry_run:
         for name, bundled, target, exists in plans:

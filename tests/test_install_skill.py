@@ -3,8 +3,10 @@
 
 Default installs every skill in `BUNDLED_SKILLS`. `--only <name>`
 installs one. `--force` overrides the no-clobber-non-symlink safety — but
-not the escape refusal, which fires whichever way the flag is set when the
-write would land outside `~/.claude/skills`.
+not the escape check, which fires whichever way the flag is set when the
+write would land outside `~/.claude/skills`. An escaping skill is SKIPPED
+and named on stderr; the run installs everything else and only aborts when
+the skips leave nothing to install.
 
 HOME is redirected per-test so we never write to the real ~/.claude.
 
@@ -239,8 +241,9 @@ class DirectorySymlinkTests(InstallSkillTestBase):
     """target.parent is a directory symlink pointing OUT of ~/.claude/skills
     (the operator's canonical setup: ~/.claude/skills/<name> →
     ~/projects/abe-skills/skills/<name>). The write would land in a checkout
-    the operator never named on the command line, so install-skill refuses —
-    with or without --force. Issue #124.
+    the operator never named on the command line, so install-skill skips it —
+    with or without --force. A `--only` run of that one skill has nothing
+    left to install, so it still aborts. Issue #124.
     """
 
     CANONICAL_BODY = b"the operator's own skill body\n"
@@ -260,9 +263,11 @@ class DirectorySymlinkTests(InstallSkillTestBase):
     def test_refuses_directory_symlink_that_escapes_the_skills_dir(self):
         rc, _, err = self._run("--only", "clu-phase")
         self.assertEqual(rc, int(ExitCode.STATUS_TRANSITION))
-        # The message names the resolved destination and the recourse.
+        # The message names the resolved destination. There is no `--only`
+        # recourse to offer any more: skipping is automatic, and the only
+        # requested skill was the one skipped.
         self.assertIn(str(self.canonical.resolve()), err)
-        self.assertIn("--only", err)
+        self.assertIn("nothing to install", err)
         self.assertEqual(self.canonical_skill.read_bytes(), self.CANONICAL_BODY)
 
     def test_force_does_not_override_the_escape_refusal(self):
@@ -271,7 +276,7 @@ class DirectorySymlinkTests(InstallSkillTestBase):
         rc, _, err = self._run("--only", "clu-phase", "--force")
         self.assertEqual(rc, int(ExitCode.STATUS_TRANSITION))
         self.assertIn(str(self.canonical.resolve()), err)
-        self.assertIn("--only", err)
+        self.assertIn("nothing to install", err)
         self.assertEqual(self.canonical_skill.read_bytes(), self.CANONICAL_BODY)
 
     def test_dry_run_refuses_instead_of_planning_an_overwrite(self):
@@ -306,40 +311,96 @@ class EmptyDirectorySymlinkTests(InstallSkillTestBase):
 
 
 class MultipleEscapeTests(InstallSkillTestBase):
-    """Every escaping skill is named in one message, not one per re-run.
+    """Every escaping skill is named in ONE RUN — one stderr line each, not
+    one skill per re-run.
 
     The pre-flight visits all seven before writing, so it has already
-    computed every escape by the time the first one is found. Reporting
-    only the first would make an operator with two symlinked skills
-    discover them one run at a time.
+    computed every escape by the time the first one is found. Returning on
+    the first would make an operator with two symlinked skills discover them
+    one run at a time. The lines are separate by design so each names its own
+    resolved destination; do not collapse them into a single joined message.
     """
+
+    CANONICAL_BODY = b"the operator's own %s body\n"
 
     def setUp(self) -> None:
         super().setUp()
         self.escapes = {}
+        self.canonical_bodies = {}
         for name in ("brainstorm", "plan"):
             canonical = self.home / "abe-skills" / "skills" / name
             canonical.mkdir(parents=True)
             self.escapes[name] = canonical
+            # Known bytes at the destination: an empty directory could not
+            # prove the skip left the operator's checkout untouched.
+            body = self.CANONICAL_BODY % name.encode()
+            (canonical / "SKILL.md").write_bytes(body)
+            self.canonical_bodies[name] = body
             link = self.home / ".claude" / "skills" / name
             link.parent.mkdir(parents=True, exist_ok=True)
             link.symlink_to(canonical)
 
-    def test_all_escaping_skills_named_in_one_message(self):
+    def test_every_escaping_skill_is_named_in_a_single_run(self):
         rc, _, err = self._run("--force")
-        self.assertEqual(rc, int(ExitCode.STATUS_TRANSITION))
+        # Two skills escape, five remain: the run installs the five and
+        # exits OK rather than refusing wholesale.
+        self.assertEqual(rc, int(ExitCode.OK))
         for name, canonical in self.escapes.items():
             self.assertIn(name, err)
             self.assertIn(str(canonical.resolve()), err)
+        for name, target in self.targets.items():
+            if name in self.escapes:
+                continue
+            self.assertTrue(target.exists(), f"{name} not installed")
+            self.assertEqual(
+                target.read_bytes(),
+                self.bundled_bytes_by_name[name],
+                f"{name} bytes differ from bundled",
+            )
 
-    def test_message_names_the_installable_skills(self):
-        # The recourse must be actionable: --only installs one skill, so the
-        # message names the ones that WOULD install, not the blocked ones.
-        rc, _, err = self._run("--force")
-        self.assertEqual(rc, int(ExitCode.STATUS_TRANSITION))
-        self.assertIn("--only clu-phase", err)
-        self.assertNotIn("--only plan", err)
-        self.assertNotIn("--only brainstorm", err)
+    def test_skipped_destinations_untouched_by_the_successful_run(self):
+        # The abort made this trivially true; under skip semantics the run
+        # writes five files with the escaping symlinks still on disk, which
+        # is the moment the operator's checkout is actually at risk.
+        rc, _, _ = self._run("--force")
+        self.assertEqual(rc, int(ExitCode.OK))
+        for name, canonical in self.escapes.items():
+            self.assertEqual(
+                (canonical / "SKILL.md").read_bytes(),
+                self.canonical_bodies[name],
+                f"{name} destination was rewritten",
+            )
+
+
+class SkipDryRunTests(InstallSkillTestBase):
+    """`--dry-run` with one escape and a non-empty plan.
+
+    The skip notice goes to stderr so the "Would write" plan on stdout stays
+    parseable — `install-skill --dry-run | ...` must not swallow a skip line.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.canonical = self.home / "abe-skills" / "skills" / "clu-phase"
+        self.canonical.mkdir(parents=True)
+        self.target.parent.parent.mkdir(parents=True, exist_ok=True)
+        self.target.parent.symlink_to(self.canonical)
+
+    def test_dry_run_plans_the_rest_and_reports_the_skip_on_stderr(self):
+        rc, out, err = self._run("--dry-run")
+        self.assertEqual(rc, int(ExitCode.OK))
+        self.assertIn("skipped clu-phase", err)
+        self.assertIn(str(self.canonical.resolve()), err)
+        self.assertNotIn("skipped", out)
+        for name, target in self.targets.items():
+            if name == "clu-phase":
+                self.assertNotIn(str(target), out)
+                continue
+            self.assertIn(f"Would write {target}", out)
+        # Dry run writes nothing, here or in the operator's checkout.
+        self.assertFalse((self.canonical / "SKILL.md").exists())
+        for target in self.targets.values():
+            self.assertFalse(target.exists())
 
 
 class ClaudeMdNoteTests(InstallSkillTestBase):

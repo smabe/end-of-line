@@ -2040,9 +2040,14 @@ operator (`tick`, `status`, `pause`, `resume`, `retry`, `init`,
   trees into `~/.claude/skills/`. Flags: `--force` (overwrite regular
   files; a symlinked `SKILL.md` leaf is replaced without it, since the
   write unlinks first and never touches the destination — but a skill
-  directory whose parent resolves outside `~/.claude/skills` is refused
+  directory whose parent resolves outside `~/.claude/skills` is skipped
   with or without `--force`), `--dry-run` (preview), `--only
   <name>` (one skill), `--list` (enumerate bundled skills + exit).
+  Each skipped skill is named on stderr as `skipped <name>: …`; the run
+  exits `ExitCode.OK` as long as at least one skill remains to install and
+  `ExitCode.STATUS_TRANSITION` when the skips leave nothing (the
+  `--only <symlinked name>` case). An unforced regular-file collision
+  still aborts the whole run.
   Also handles the `--add-claude-md-note` / `--no-claude-md-note` pair
   that appends an idempotent autonomous-loop hint to `~/.claude/CLAUDE.md`.
 - `cmd_install_hook(args)` / `cmd_uninstall_hook(args)` — register or
