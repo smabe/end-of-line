@@ -9,11 +9,11 @@ the worker to use it).
 ## Locked decisions
 
 - **New blocker TYPE, not a schema change.** `add_blocker` already carries
-  `blocker_type` (`state.py:1082-1089`, default `BLOCKER_INPUT`). Add
+  `blocker_type` (`state.py:1223-1230`, default `BLOCKER_INPUT`). Add
   `BLOCKER_OPERATOR_STOP = "blocked_operator_stop"` and thread it — no new field
   on the blocker record, no `schema_version` bump. **Value convention:** existing
-  types are `blocked_`-prefixed (`BLOCKER_INPUT = "blocked_input"` at
-  `state.py:272`, `blocked_replan`), so the new value is `blocked_operator_stop`
+  types are `blocked_`-prefixed (`BLOCKER_INPUT = "blocked_input"` and `BLOCKER_REPLAN` at
+  `state.py:304-305`), so the new value is `blocked_operator_stop`
   to match — NOT a bare `operator_stop`.
 - **Why a type and not free text.** The change-impact agent flagged that
   `EVENT_PHASE_BLOCKED` records no cause, so an operator-stop is
@@ -28,36 +28,53 @@ the worker to use it).
 
 ## Work
 
-- `end_of_line/state.py`: add `BLOCKER_OPERATOR_STOP` constant beside the
-  existing `BLOCKER_*` constants; accept it as a valid `blocker_type` in
-  `add_blocker`. Verify no validation elsewhere rejects an unknown type
-  (grep `BLOCKER_INPUT` usage).
-- `end_of_line/cli.py`: `clu block` gains `--operator-stop` (a flag that sets
-  `blocker_type=BLOCKER_OPERATOR_STOP`; mutually consistent with the existing
-  `--question`/options args). Thread through `cmd_block` (`cli.py:7644`) into
-  `add_blocker`.
+- `end_of_line/state.py`: add `BLOCKER_OPERATOR_STOP = "blocked_operator_stop"`
+  beside `BLOCKER_INPUT` / `BLOCKER_REPLAN` (`state.py:304-305`). **No
+  validation change is needed anywhere:** verified at resume that
+  `blocker_type` is a pass-through everywhere it appears —
+  `state.add_blocker` (`state.py:1229`), `plan_store.op_add_blocker`
+  (`plan_store.py:1021`, which writes it straight to the `type` column at
+  `:1051`), and argparse's `choices` is the ONLY gate. Adding the constant plus
+  the choices entry is the whole mechanism.
+- **The live write path is `plan_store.op_add_blocker`, not `state.add_blocker`.**
+  `cmd_block` calls it at `cli.py:7649`, releasing the claim in the same
+  transaction. This shard predates `sqlite-migration` and named only
+  `state.add_blocker`; that function still exists and still takes the parameter,
+  but it is not what `clu block` runs. Tests that prove the CLI end of this must
+  go through the plan_store path — `tests/test_plan_store_ops.py` already
+  exercises `op_add_blocker` with `blocker_type=` and is the model.
+- `end_of_line/cli.py`: **add `st.BLOCKER_OPERATOR_STOP` to the EXISTING
+  `--type` argument's `choices` list** (`cli.py:1541-1545`). One line. `clu
+  block` already has `--type`, already defaults it to `BLOCKER_INPUT`, and
+  `cmd_block` already threads `blocker_type=args.type` (`cli.py:7655`) into the
+  write — so no new flag and no new threading is needed. **Corrected at resume,
+  2026-09-05:** this shard originally said to add an `--operator-stop` boolean.
+  That would be a second way to write one field, and would create the undefined
+  state `--type blocked_input --operator-stop`. Operator chose the `--type`
+  extension when both were put to them; the worker invocation p3 writes is
+  `clu block --type blocked_operator_stop --question "..."`.
 - `end_of_line/cli.py`: `clu blockers show` (`cmd_blockers_show`, `cli.py:7859`)
   renders the type so an operator-stop is visible; if the prior-attempt sidecar
   (`_last_termination_reason` at `dispatch.py:443`, written via
   `_maybe_write_attempt_context` at `dispatch.py:525`) enumerates termination
   reasons, add the operator-stop case there so a resuming worker sees "prior
   attempt was stopped by operator", not a bare block.
-- Tests (TDD, AAA, factory helpers): `clu block --operator-stop` records
+- Tests (TDD, AAA, factory helpers): `clu block --type blocked_operator_stop` records
   `type == "blocked_operator_stop"` in the blocker and leaves the answer/resume path
   identical to a normal block; `blockers show` displays the type; sidecar (if
   touched) names the operator-stop cause. Use `tests.isolate_registry` in setUp.
 - Consumes: `none` (state/CLI only).
-- Produces: `clu block --operator-stop` CLI surface + `BLOCKER_OPERATOR_STOP`
+- Produces: `clu block --type blocked_operator_stop` CLI surface + `BLOCKER_OPERATOR_STOP`
   state value. Consumed by p3 (worker invokes it) and p4/p5 (console reads it as
   the ack; docs describe it).
 
 ## Done criteria
 
-- **Observable:** run `clu block --operator-stop --question "..."` against a test
+- **Observable:** run `clu block --type blocked_operator_stop --question "..."` against a test
   plan; inspect the state file — the blocker's `type` is `blocked_operator_stop`;
   `clu blockers show <id>` prints it. A normal `clu block` still records
   `blocked_input`. (State inspection, not just green tests.)
-- The answer→resume path (`process_answered_blockers`, `state_blocker.py:39-55`)
+- The answer→resume path (`process_answered_blockers`, `state_blocker.py:53`)
   is byte-for-byte unchanged for both types — an operator-stop block resumes
   exactly like any block once answered. Prove with a test.
 - Full `unittest` suite green; `clu verify` green.
