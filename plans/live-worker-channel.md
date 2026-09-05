@@ -10,7 +10,8 @@
   `SendMessage`/`ListAgents` allowlist on hardened workers (bounded: same-uid,
   advice-into-context). Do NOT re-surface this at execution.
 - **Stop semantics CONFIRMED** — "stop now" = worker commits WIP +
-  `clu block --operator-stop` (block-and-wait for operator direction). NOT the
+  `clu block --type blocked_operator_stop` (block-and-wait for operator
+  direction). NOT the
   release-and-auto-respawn alternative.
 
 <!-- Drafting session line intentionally omitted: only one uuid source visible
@@ -34,13 +35,65 @@ on; it only ADDED a placeholder, so no shard's text was falsified. Code: p1
 pinned nothing that an earlier phase built a fallback for (there is no earlier
 phase).
 
-NEXT: **p2** — read `plans/live-worker-channel-p2.md` FIRST.
+**p2 SHIPPED** — `00d82d2`. **p3 SHIPPED** — `2abace5`. **p4 SHIPPED** — `d40d16e`.
+
+**Spec check at p2** — 4/4 evidenced · none unclaimed · suite 2588 (+9) · the
+observable met by real state inspection (raw SQLite: `q-1|a|blocked_operator_stop`
+beside `q-2|a|blocked_input`), not by the suite.
+**Spec check at p3** — every item evidenced · +1 unlisted file
+(`skills_manifest.json`, unavoidable) · +1 prose line outside the section
+(`SKILL.md:11`, already false before the phase) · suite unchanged at 2588.
+**Spec check at p4** — every item evidenced · +3 edits outside the Work list, all
+routing/trigger fixes without which the section was unreachable · suite unchanged.
+
+**Downstream sweeps** — p2's `--type` decision falsified p3's and p4's text in
+six places (both shards told their worker to use an `--operator-stop` flag that
+does not exist); corrected before each dispatch. p4's shard additionally
+contradicted its own Locked decisions on cwd disambiguation, and left an open
+fork (`blockers show` vs `list`) which was settled rather than handed down.
+The master's own four `--operator-stop` references are corrected here.
+
+NEXT: **p5** — read `plans/live-worker-channel-p5.md` FIRST.
+
+Binding decisions carried inline for p5: the trust boundary is that a
+`SendMessage` is NOT a `--token` callback — it can never mutate state or reach
+`complete/block/spawn/verify/attest`, all of which validate `--token` against
+the live claim. Warm blockers were DECLINED; docs must not imply a warm path
+ships. **p5 must NOT post to GitHub** — see the finding below.
 
 Binding decisions carried inline for p2: "stop now" = the worker commits WIP and
-calls `clu block --operator-stop` (block-and-wait for operator direction), NOT
+calls `clu block --type blocked_operator_stop` (block-and-wait for operator
+direction), NOT
 release-and-auto-respawn — signed off at approval, do not re-surface. The new
 blocker TYPE goes in `cli.py`/`state.py`; `clu blockers show` must display it.
 p2 adds no new module.
+
+**FINDINGS CARRIED FORWARD**
+
+**a. Editing ANY bundled SKILL.md breaks three `tests/test_skill_sync.py` tests
+until `python3 scripts/gen_skill_manifest.py` runs.** An unlisted content
+fingerprint makes a copy clu itself wrote read as a hand edit (`'foreign' !=
+'recognized'`), which would misreport provenance to a real operator. Only one of
+the three failures names the remedy. Hit at p3 and again at p4; the manifest is
+append-only, so the fix is one line. This is repo-wide, not plan-specific.
+
+**b. p5 must not post the #100 writeup itself.** The phase's Done criterion says
+the comment "is posted", but filing or commenting on GitHub needs the operator's
+explicit say-so, and nothing from this plan has been pushed — so the issue
+cannot close from a trailer either. p5 drafts the comment into its own
+`## Decisions & findings` and hands it over.
+
+**c. `SendMessage`'s contract and this plan disagree about stale registrations.**
+The tool says "A listed peer is alive"; p1 and p4 assume a dead worker's row can
+linger, which is the whole reason for the console's liveness cross-check. The
+shipped guidance refuses on ambiguity either way, so it is safe — but if the
+listing never shows dead sessions, two rows under one name are two LIVE
+sessions. The end-to-end run settles it.
+
+**d. `ListAgents` is not exposed to subagents**, and a subagent's `SendMessage`
+goes out under its parent's address with replies landing in the parent. So the
+console is necessarily a top-level operator session. p5 should state this; no
+shard decided it.
 
 **THREE OPEN FINDINGS from p1 that later phases depend on** (full text in
 `plans/live-worker-channel-p1.md` `## Decisions & findings`):
@@ -225,7 +278,7 @@ small additions to existing files: a `{worker_name}` placeholder in
 
 **Phase p2 — Operator-stop blocker type**
 - Enters when: p1 shipped.
-- Done signal: a worker that blocks with `--operator-stop` records the type in
+- Done signal: a worker that blocks with `--type blocked_operator_stop` records the type in
   state; `clu blockers show` displays it; TDD green.
 - If it fails: shipped interface differs from p2's `Produces:` lines →
   re-plan trigger at this phase (Mode 2 approach-switch).
@@ -262,7 +315,8 @@ small additions to existing files: a `{worker_name}` placeholder in
   (`_last_termination_reason`, if touched) (p2).
 - `end_of_line/worker-settings.template.json` — `crossSessionInbound:"accept"` (p1).
 - `examples/hardened.orchestrator.json` — `--name` + allowedTools example (p1).
-- `end_of_line/cli.py` — `--operator-stop` on `clu block`; `blockers show`
+- `end_of_line/cli.py` — `blocked_operator_stop` added to `clu block --type`'s
+  choices (NOT a separate `--operator-stop` flag; see p2); `blockers show`
   rendering (p2); worker `--allowedTools` guidance if clu-owned (p1).
 - `end_of_line/state.py` — `BLOCKER_OPERATOR_STOP` type + threading (p2).
 - `end_of_line/skills/clu-phase/SKILL.md` — status/stop worker contract (p3).
