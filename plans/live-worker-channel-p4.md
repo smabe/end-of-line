@@ -51,6 +51,21 @@ starts the console. SKILL.md edit, no Python.
   behavior (p3).
 - Produces: the operator workflow; consumed conceptually by p5's docs.
 
+## Carry-in from p2 (2026-09-05)
+
+- **The stop ack is readable from `clu blockers show`, NOT from
+  `clu blockers list`.** p2 added the type to `show` only — that is what its
+  Work named. `cmd_blockers_list` (`cli.py:7834-7856`) prints id, phase,
+  asked-at, question and options, with no type, so a console that polls `list`
+  will see an operator-stop rendered identically to a design question. Either
+  read `show` per id, or add the type to `list` as part of this phase and say
+  so. Raised at p2's review and routed here deliberately: p4 owns the console
+  that consumes the ack, so p4 decides the surface it reads.
+- **`blocked_replan` is write-only.** p2's implementer grepped every
+  `BLOCKER_*` site: the only consumers of a blocker's type are the writer chain
+  and what p2 just added. If the console branches on type, it is the first
+  reader of that field in the codebase — do not assume prior art.
+
 ## Done criteria
 
 - **Observable (end-to-end):** from a console session, discover a live clu worker

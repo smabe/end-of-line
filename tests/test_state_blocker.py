@@ -41,10 +41,12 @@ def _blocker(
     consumed: bool = False,
     asked_minutes_ago: int = 0,
     last_repinged_minutes_ago: int | None = None,
+    blocker_type: str = st.BLOCKER_INPUT,
 ) -> dict:
     b: dict = {
         "id": bid,
         "phase_id": phase,
+        "type": blocker_type,
         "question": question,
         "options": options if options is not None else ["Alpha", "Beta"],
         "asked_at": _iso(_minutes_ago(asked_minutes_ago)),
@@ -101,6 +103,26 @@ class TestProcessAnsweredBlockers(unittest.TestCase):
         self.assertEqual(events[0], (st.EVENT_BLOCKER_CONSUMED, "q-1"))
         self.assertEqual(events[1], (st.EVENT_BLOCKER_CONSUMED, "q-2"))
         self.assertEqual(status, st.STATUS_RUNNING)
+
+    def test_operator_stop_resumes_identically_to_an_input_block(self) -> None:
+        # An operator-stop blocker is answered and consumed on exactly the same
+        # path as an ordinary block — the type is a record, never a branch.
+        input_data = _base_data()
+        input_data["blockers"].append(
+            _blocker(bid="q-1", answer="Alpha", blocker_type=st.BLOCKER_INPUT)
+        )
+        stop_data = _base_data()
+        stop_data["blockers"].append(
+            _blocker(bid="q-1", answer="Alpha", blocker_type=st.BLOCKER_OPERATOR_STOP)
+        )
+
+        input_events, input_status = process_answered_blockers(input_data)
+        stop_events, stop_status = process_answered_blockers(stop_data)
+
+        self.assertEqual(stop_events, input_events)
+        self.assertEqual(stop_events, [(st.EVENT_BLOCKER_CONSUMED, "q-1")])
+        self.assertEqual(stop_status, input_status)
+        self.assertEqual(stop_status, st.STATUS_RUNNING)
 
     def test_answered_after_consumed_is_skipped(self) -> None:
         data = _base_data()

@@ -80,5 +80,62 @@ the worker to use it).
 - Full `unittest` suite green; `clu verify` green.
 
 ## Decisions & findings
-<!-- sealed at phase commit -->
-_pending._
+*(Sealed at phase commit, 2026-09-05.)*
+
+**Spec check** — 4/4 Work items evidenced · no unclaimed file · suite 2588 OK
+(+9, exactly the tests added) · basedpyright 0 · ruff clean · every test written
+red before its implementation.
+
+**Observable Done criterion met by real state inspection, not the suite.** A
+throwaway plan under an isolated `HOME`/`XDG_CONFIG_HOME`; `clu block` run twice
+against a live claim; raw SQLite read back: `q-1|a|blocked_operator_stop` and
+`q-2|a|blocked_input`. `clu blockers show` printed both. The argparse gate was
+exercised too — `--type operator_stop` (the bare value the shard warned against)
+exits 2 with `invalid choice`. The host registry was checked afterwards and
+carries no probe rows.
+
+**The sidecar work item was in scope but its mechanism was not what the shard
+implied.** `_TERMINATION_REASONS` (`dispatch.py:410`) is keyed by EVENT type,
+and `EVENT_PHASE_BLOCKED` carries only `blocker_id` and `question` — never the
+blocker's type (`plan_store.py:1060-1070`). So "add the operator-stop case
+there" could not be a new map entry; it needed a blocker-by-id lookup joined
+onto the event, which is the new `_blocker_type` helper (`dispatch.py:448`). The
+refactor of `_last_termination_reason` is behavior-preserving for every other
+event type — `if reason: return reason` became `if not reason: continue; …
+return reason`, which is the same control flow.
+
+**`blocked_replan` is write-only.** A grep of every `BLOCKER_*` and
+`blocker_type` site shows the only consumers are the writer chain (`cli` →
+`plan_store.op_add_blocker` → the `type` column) plus what p2 added. Recorded
+because it means the shard's "argparse `choices` is the only gate" was exactly
+right, and because p4's console — if it branches on type — will be the first
+reader of that field in the codebase.
+
+**`process_answered_blockers` is structurally type-blind** (`state_blocker.py:53-69`
+branches only on `answer`/`consumed`), so resume parity is not merely tested, it
+is unreachable by type. The test pins it against regression rather than
+establishing it.
+
+**Review** — `/code-review high`, 2 findings.
+- *Applied.* `blockers show` rendered `blocker.get("type") or BLOCKER_INPUT`,
+  displaying a default as though it were recorded data. The `type` column is
+  nullable (`db.py:425`), and this phase exists precisely because an untyped
+  blocker is ambiguous, so asserting `blocked_input` for a record that has no
+  type is the wrong direction. Now prints the line only when a value was
+  actually recorded.
+- *Routed to p4, not fixed here.* Only `blockers show` renders the type;
+  `cmd_blockers_list` (`cli.py:7834-7856`) does not, so in `clu blockers list` a
+  stop still looks like an ordinary block — which is the masquerade this phase's
+  Goal names. The Work item named `show` deliberately and the Done criterion is
+  met, so this is a Goal-vs-criterion gap rather than a defect. p4 owns the
+  console that consumes the ack, so p4 decides which surface it reads; a
+  carry-in note is in that shard.
+
+**Accepted deviation:** `blockers show` now prints the type for every blocker,
+not just stops. A field that appears only sometimes reads as an anomaly rather
+than a fact. This changes output for ordinary blockers too — a user-visible
+change to a surface the phase does name.
+
+**Line hints were correct at `80c3236`** except one: the Work item cites
+`state.add_blocker` at `state.py:1229` for the `blocker_type` parameter; it is
+at `:1234`.

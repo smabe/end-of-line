@@ -303,6 +303,11 @@ ATTESTATION_SIMPLIFY = "simplify"
 # Blocker types
 BLOCKER_INPUT = "blocked_input"
 BLOCKER_REPLAN = "blocked_replan"
+# An operator-directed stop, not a question the worker raised. A typed marker
+# is checkable where the question string is not: `EVENT_PHASE_BLOCKED` records
+# no cause, so without this an operator stop is indistinguishable from a
+# design-question block in state and in the prior-attempt sidecar.
+BLOCKER_OPERATOR_STOP = "blocked_operator_stop"
 
 # Signal strings stored in ReapResult.signaled — constants prevent silent typos.
 SIGNAL_TERM = "SIGTERM"

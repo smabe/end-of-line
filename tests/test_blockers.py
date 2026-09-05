@@ -99,6 +99,31 @@ class BlockersTestCase(unittest.TestCase):
         self.assertEqual(rc, ExitCode.OK)
         self.assertIn("phase_blocked", out)
 
+    def test_blockers_show_renders_the_default_type(self) -> None:
+        def mut(d: dict) -> None:
+            st.add_blocker(d, "phase-a", "Which approach?", ["A"], "")
+
+        self._mutate(mut)
+        rc, out, _ = self._run("show", "q-1", *self._plan_args())
+        self.assertEqual(rc, ExitCode.OK)
+        self.assertIn(st.BLOCKER_INPUT, out)
+
+    def test_blockers_show_renders_the_operator_stop_type(self) -> None:
+        def mut(d: dict) -> None:
+            st.add_blocker(
+                d,
+                "phase-a",
+                "Operator asked me to stop. What next?",
+                [],
+                "",
+                blocker_type=st.BLOCKER_OPERATOR_STOP,
+            )
+
+        self._mutate(mut)
+        rc, out, _ = self._run("show", "q-1", *self._plan_args())
+        self.assertEqual(rc, ExitCode.OK)
+        self.assertIn("blocked_operator_stop", out)
+
     def test_blockers_show_not_found(self) -> None:
         rc, _, err = self._run("show", "q-99", *self._plan_args())
         self.assertEqual(rc, ExitCode.UNKNOWN_TASK)

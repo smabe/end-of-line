@@ -1541,7 +1541,7 @@ def main(argv: list[str] | None = None) -> int:
     p_block.add_argument(
         "--type",
         default=st.BLOCKER_INPUT,
-        choices=[st.BLOCKER_INPUT, st.BLOCKER_REPLAN],
+        choices=[st.BLOCKER_INPUT, st.BLOCKER_REPLAN, st.BLOCKER_OPERATOR_STOP],
     )
 
     p_verify = sub.add_parser(
@@ -7876,6 +7876,14 @@ def cmd_blockers_show(args) -> int:
             f"no blocker {args.blocker_id} on {args.plan}",
         )
     print(f"{blocker['id']} [{blocker['phase_id']}]")
+    # Print the recorded value, never a default standing in for one. This
+    # phase exists because an untyped blocker is ambiguous, so displaying
+    # BLOCKER_INPUT for a record that has none would assert the very thing
+    # the type was added to establish. `type` is nullable in the schema
+    # (db.py: `type TEXT`), so absent is representable even though every
+    # current writer sets it.
+    if blocker.get("type"):
+        print(f"  type: {blocker['type']}")
     print(f"  asked: {blocker['asked_at']}")
     if blocker.get("answer") is not None:
         print(f"  answer: {blocker['answer']} (at {blocker['answered_at']})")

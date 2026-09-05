@@ -420,6 +420,11 @@ _TERMINATION_REASONS = {
     ),
 }
 
+# `EVENT_PHASE_BLOCKED` carries no cause, so the generic phrase above would
+# describe an operator-directed stop as a question the worker raised. The
+# blocker's type is the only place the difference is recorded.
+_OPERATOR_STOP_REASON = "the operator stopped it (their direction arrives as the blocker answer)"
+
 
 def _run_git_safe(cwd: str, args: list[str]) -> str | None:
     """Return stdout on rc=0; None on any failure (timeout, non-zero, missing git).
@@ -440,13 +445,28 @@ def _run_git_safe(cwd: str, args: list[str]) -> str | None:
         return None
 
 
+def _blocker_type(state_data: dict, blocker_id: str | None) -> str | None:
+    if not blocker_id:
+        return None
+    for blocker in state_data.get("blockers") or []:
+        if blocker.get("id") == blocker_id:
+            return blocker.get("type")
+    return None
+
+
 def _last_termination_reason(state_data: dict, phase_id: str) -> str | None:
     for evt in reversed(state_data.get("events", [])):
         if evt.get("phase") != phase_id:
             continue
         reason = _TERMINATION_REASONS.get(evt.get("type"))
-        if reason:
-            return reason
+        if not reason:
+            continue
+        if (
+            evt.get("type") == st.EVENT_PHASE_BLOCKED
+            and _blocker_type(state_data, evt.get("blocker_id")) == st.BLOCKER_OPERATOR_STOP
+        ):
+            return _OPERATOR_STOP_REASON
+        return reason
     return None
 
 

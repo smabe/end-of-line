@@ -238,6 +238,38 @@ class LastTerminationReasonTestCase(unittest.TestCase):
         reason = must(_last_termination_reason(data, "schema"))
         self.assertIn("force-released", reason)
 
+    def test_phase_blocked_reads_as_a_question_by_default(self) -> None:
+        data = {
+            "events": [
+                {"type": st.EVENT_PHASE_BLOCKED, "phase": "schema", "blocker_id": "q-1"},
+            ],
+            "blockers": [{"id": "q-1", "type": st.BLOCKER_INPUT}],
+        }
+        reason = must(_last_termination_reason(data, "schema"))
+        self.assertIn("blocked on a question", reason)
+
+    def test_phase_blocked_names_the_operator_stop_cause(self) -> None:
+        data = {
+            "events": [
+                {"type": st.EVENT_PHASE_BLOCKED, "phase": "schema", "blocker_id": "q-1"},
+            ],
+            "blockers": [{"id": "q-1", "type": st.BLOCKER_OPERATOR_STOP}],
+        }
+        reason = must(_last_termination_reason(data, "schema"))
+        self.assertIn("operator", reason)
+        self.assertNotIn("blocked on a question", reason)
+
+    def test_phase_blocked_without_a_blockers_key_falls_back(self) -> None:
+        # Older/partial snapshots carry events without the blockers list; the
+        # generic phrase must still come back rather than raising.
+        data = {
+            "events": [
+                {"type": st.EVENT_PHASE_BLOCKED, "phase": "schema", "blocker_id": "q-1"},
+            ],
+        }
+        reason = must(_last_termination_reason(data, "schema"))
+        self.assertIn("blocked on a question", reason)
+
 
 class DispatchIntegrationTestCase(CluTestCase):
     """Integration: dispatch_for_tick wires the context file correctly."""

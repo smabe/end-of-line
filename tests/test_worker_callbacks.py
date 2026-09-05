@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 
 from end_of_line import state as st
@@ -153,6 +155,74 @@ class WorkerCallbackTestCase(unittest.TestCase):
         data = st.load(self.state_path)
         self.assertEqual(len(data["blockers"]), 1)
         self.assertIsNone(data["current_claim"])
+
+    def test_block_defaults_to_the_input_type(self) -> None:
+        rc = self._run(
+            "block",
+            "--project",
+            str(self.project),
+            "--plan",
+            "test-plan",
+            "--phase",
+            "a",
+            "--token",
+            self.token,
+            "--question",
+            "huh?",
+        )
+
+        self.assertEqual(rc, 0)
+        data = st.load(self.state_path)
+        self.assertEqual(data["blockers"][0]["type"], st.BLOCKER_INPUT)
+
+    def test_block_records_the_operator_stop_type(self) -> None:
+        rc = self._run(
+            "block",
+            "--project",
+            str(self.project),
+            "--plan",
+            "test-plan",
+            "--phase",
+            "a",
+            "--token",
+            self.token,
+            "--question",
+            "Operator asked me to stop. WIP committed. What next?",
+            "--type",
+            st.BLOCKER_OPERATOR_STOP,
+        )
+
+        self.assertEqual(rc, 0)
+        data = st.load(self.state_path)
+        self.assertEqual(data["blockers"][0]["type"], "blocked_operator_stop")
+        # Stop is a block, not a completion: the claim is released and the
+        # phase is NOT recorded as done.
+        self.assertIsNone(data["current_claim"])
+        self.assertNotIn("a", st.completed_phase_ids(data))
+
+    def test_block_rejects_an_unknown_type(self) -> None:
+        # argparse `choices` is the ONLY gate on blocker_type — it is a
+        # pass-through at every layer below the CLI.
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+            self._run(
+                "block",
+                "--project",
+                str(self.project),
+                "--plan",
+                "test-plan",
+                "--phase",
+                "a",
+                "--token",
+                self.token,
+                "--question",
+                "huh?",
+                "--type",
+                "operator_stop",
+            )
+
+        self.assertEqual(ctx.exception.code, 2)
+        data = st.load(self.state_path)
+        self.assertEqual(len(data["blockers"]), 0)
 
     def test_spawn_requires_matching_token(self) -> None:
         rc = self._run(
