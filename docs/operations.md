@@ -1692,6 +1692,10 @@ parallel surface), and with no reader attached they accumulate unread.
 $ clu install-skill --force      # one-time; installs /clu-phase + /plan
                                  # + /clu-plan + /clu-reply + /brainstorm
                                  # + /clu-monitor + /audit-skill
+                                 # refuses (even with --force) if a skill dir
+                                 # is symlinked outside ~/.claude/skills —
+                                 # add --only <other> to skip it, or remove
+                                 # the symlink
 $ # then, in a Claude Code session opened in any project:
 $ /clu-monitor
 Installed SessionStart hook → /Users/you/.../end_of_line/hooks/clu_session_start.py
@@ -1790,7 +1794,9 @@ delete it via `/schedule delete <id>` first.
 ### Smoke test (run once after install)
 
 After `clu install-skill --force` and `/clu-monitor`, verify the chain
-works end-to-end:
+works end-to-end. (If `install-skill` refuses because one of your skill
+directories is symlinked outside `~/.claude/skills`, re-run it with
+`--only <other>` to skip that skill, or remove the symlink first.)
 
 ```bash
 # 1. Drop a one-off event into the inbox.

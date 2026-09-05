@@ -684,7 +684,9 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         default=False,
         help="Overwrite an existing target, even a regular file the operator "
-        "wrote. Symlinks are overwritten without --force.",
+        "wrote. A symlinked SKILL.md is replaced without --force (its "
+        "destination is left untouched). A symlinked skill DIRECTORY "
+        "pointing outside ~/.claude/skills is refused either way.",
     )
     p_install_skill.add_argument(
         "--dry-run",
@@ -2664,10 +2666,27 @@ def cmd_install_skill(args) -> int:
     # Pre-flight: every target is checked before any write. A non-symlink
     # collision aborts the whole run so install-skill is atomic — the
     # operator never sees a half-installed state.
+    skills_root = (Path.home() / ".claude" / "skills").resolve()
     plans = []
+    # Every escape is collected before any is reported. The loop already
+    # visits all of them, so returning on the first would make an operator
+    # with two symlinked skills discover them one run at a time.
+    escaped: list[tuple[str, Path, Path]] = []
     for name in skills_to_install:
         bundled = files("end_of_line").joinpath(f"skills/{name}/SKILL.md")
         target = Path.home() / ".claude" / "skills" / name / "SKILL.md"
+        # Resolve the PARENT, never the leaf: a symlinked SKILL.md is
+        # unlinked before writing (below), so its destination is never
+        # written to. A symlinked DIRECTORY is different — the write lands
+        # in whatever repo it points at, which is the operator's, not clu's.
+        # Collected rather than returned on, and checked before the
+        # regular-file branch so an escape is refused on its own terms
+        # instead of being misreported as a collision that --force would
+        # resolve — here --force resolves nothing.
+        landing = target.parent.resolve()
+        if landing != skills_root and skills_root not in landing.parents:
+            escaped.append((name, target.parent, landing))
+            continue
         # `is_symlink` first — `exists()` follows symlinks, so a broken
         # symlink would otherwise look like a clean target.
         is_symlink = target.is_symlink()
@@ -2679,13 +2698,30 @@ def cmd_install_skill(args) -> int:
                 f"symlink clu owns). Pass --force to overwrite, or "
                 f"--only <other> to skip {name}. No skills were installed.",
             )
-        if target.parent.is_symlink():
-            print(
-                f"warning: {target.parent} is a symlink → "
-                f"{target.parent.resolve()}; install-skill will write through",
-                file=sys.stderr,
-            )
         plans.append((name, bundled, target, exists))
+
+    if escaped:
+        lines = "\n".join(
+            f"  {name}: {parent} resolves to {landing}" for name, parent, landing in escaped
+        )
+        blocked = {n for n, _, _ in escaped}
+        installable = [n for n in skills_to_install if n not in blocked]
+        # Always end on something the operator can actually run. With a
+        # multi-skill run that means naming the ones that WOULD install;
+        # with `--only <one>` that escaped there is no such list, so point
+        # at the flag generically rather than at nothing.
+        rest = (
+            "; install the others with " + ", ".join(f"--only {n}" for n in installable)
+            if installable
+            else "; --only <name> installs a different skill"
+        )
+        return _die(
+            ExitCode.STATUS_TRANSITION,
+            f"refusing to install {len(escaped)} skill(s) that resolve outside "
+            f"{skills_root}; clu will not write into another checkout:\n{lines}\n"
+            f"Remove the symlink(s) if you want clu's copy{rest}. "
+            f"No skills were installed.",
+        )
 
     if args.dry_run:
         for name, bundled, target, exists in plans:

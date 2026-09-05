@@ -1,14 +1,22 @@
 # install-skill refuses to write outside the skills directory
 
 ## Status
-**Approval: DRAFT**
-<!-- BLOCKED on one operator decision — see `## Open decisions`. The
-operator's standing pre-approval of 2026-09-04 does not cover this plan: it was
-given "unless there are blockers you need answered", and the predicate fork is
-one. -->
+**Approval: APPROVED 2026-09-05**
+<!-- The predicate fork was put to the operator as a three-way and answered
+2026-09-05: "1. a" — option A, refuse when the write's landing directory
+resolves outside ~/.claude/skills. Options B (is_writable_target, as issue #124
+asks) and C (parent-symlink only) are declined; both are kept in `## Open
+decisions` as the rejected alternatives, not as live questions. -->
 **Authored at: dcb130f**
 
 Closes issue #124.
+
+**Re-anchored 2026-09-05 at `70af02e`.** The #118/#119 ships edited
+`docs/reference.md` above this plan's target, shifting the
+`cmd_install_skill` entry from `:2025-2028` to `:2038-2041`. Everything else
+holds: `end_of_line/cli.py` was not touched by either ship, `README.md:31/36/259`
+are unchanged, and `docs/operations.md:1692/1792` sit above #119's edits and did
+not move. Verified by grep, not by arithmetic. Anchor on the sentences.
 
 Verification pass 2026-09-04 — 36 claims checked · 28 resolve · 8 do not · 0
 unchecked. The first draft's control-flow reasoning (refuse before the
@@ -59,6 +67,56 @@ nothing there suggests `--force`.
 none of the issue, the first draft, or the audit proposed. It is drafted below
 because the evidence supports it, but it is not what the issue asked for, so it
 is the operator's to overturn. See `## Open decisions`.
+
+**Spec check** — 6/6 Work items evidenced · no file unclaimed · suite 2570 OK
+(+4 net), basedpyright 0 errors, ruff clean · the leaf-symlink regression guard
+(`tests/test_install_skill.py:191`, `:202`) passes unmodified, and `git diff`
+touches neither `tests/__init__.py` nor the `setUp` of `test_skill_wire.py` or
+`test_clu_reply_skill.py` — option A needed no harness change, as predicted.
+
+**Real-CLI evidence** (the Done criterion's fixture, run against the operator's
+own machine where `~/.claude/skills/plan` and `~/.claude/skills/brainstorm` are
+directory symlinks into `~/projects/abe-skills`): `install-skill --only plan`,
+`--only plan --force` and `--only plan --dry-run` all exit 7, name the resolved
+destination, and leave the destination byte-identical (md5 unchanged across all
+three).
+
+**Review** — `/code-review high`, 2 findings, both on code this phase produced.
+One applied, one escalated:
+
+- *Applied.* The refusal returned on the FIRST escaping skill, so an operator
+  with two symlinked skills discovered them one run at a time — the loop already
+  visits all seven before any write, so returning early discarded information it
+  had computed. Escapes are now collected and reported together, with the
+  message naming the skills that WOULD install (`--only audit-skill, --only
+  clu-monitor, …`) rather than the blocked ones. Two tests added
+  (`MultipleEscapeTests`). A first pass at that message told the operator to
+  pass `--only brainstorm` — the blocked skill — which is backwards; caught and
+  corrected, and the second test pins it.
+- *Escalated to the operator, NOT fixed here.* See "Open question" below.
+
+## Open question raised at review, 2026-09-05
+
+**Should an escape abort the whole run, or skip the escaping skills and install
+the rest?** This ships with abort, which is what the plan specified and what the
+existing pre-flight contract does. Measured consequence: on the operator's own
+machine `clu install-skill --force` — the exact command documented at
+`docs/operations.md:1692`, `:1794` and in `README.md` — now exits 7 and installs
+nothing, because `plan` and `brainstorm` are symlinked out.
+
+The argument for changing it: the existing regular-file refusal aborts because
+the operator can RESOLVE that collision by passing `--force`. An escape has no
+resolution — the operator symlinked the directory deliberately and intends to
+keep it — so abort turns a permanent, intentional setup into a command that can
+never succeed, and the recourse (`--only <name>`, singular) means five separate
+invocations to install the five installable skills.
+
+The argument for keeping it: atomicity is the documented pre-flight contract
+("No skills were installed"), and a partial install that exits non-zero is a
+new state operators have to reason about.
+
+Changing it is behavior beyond what this plan describes, so it is the operator's
+call and is deliberately not in this diff.
 
 ## Goal
 
@@ -159,7 +217,7 @@ leaf in place.
   setup recipe at line 31 tells the operator to run bare `clu install-skill`,
   which on a machine with a symlinked `plan` now refuses the whole run; add the
   `--only <other>` recourse beside it.
-- `docs/reference.md` — the `cmd_install_skill(args)` entry at lines 2025-2028
+- `docs/reference.md` — the `cmd_install_skill(args)` entry at lines 2038-2041
   says "`--force` (overwrite regular files; symlinks always overwritten)".
   Rewrite the parenthetical to the leaf/parent distinction.
 - `docs/operations.md` — the two setup recipes at line 1692
@@ -278,9 +336,11 @@ bug. They differ in what else they refuse and what they cost.
   leaf untouched. Keeps the leaf capability, but still needs the four-module
   `resolve()` work, because `/var` is a parent on macOS.
 
-Drafted on A because it is the only one of the three that fixes the bug without
-also changing something nobody asked to change. Say the word and it becomes B or
-C — the Work list and Done criteria change, the diagnosis does not.
+**DECIDED 2026-09-05: option A.** Drafted on A because it is the only one of
+the three that fixes the bug without also changing something nobody asked to
+change; the operator confirmed it. B and C stay recorded above as the rejected
+alternatives so a later session can see they were considered and why they lost —
+they are not open questions. The Work list and Done criteria below are A's.
 
 ## Parking lot
 

@@ -2038,7 +2038,10 @@ operator (`tick`, `status`, `pause`, `resume`, `retry`, `init`,
   with `clu worktree gc --include-archived --confirm`).
 - `cmd_install_skill(args)` — copies the bundled `end_of_line/skills/*`
   trees into `~/.claude/skills/`. Flags: `--force` (overwrite regular
-  files; symlinks always overwritten), `--dry-run` (preview), `--only
+  files; a symlinked `SKILL.md` leaf is replaced without it, since the
+  write unlinks first and never touches the destination — but a skill
+  directory whose parent resolves outside `~/.claude/skills` is refused
+  with or without `--force`), `--dry-run` (preview), `--only
   <name>` (one skill), `--list` (enumerate bundled skills + exit).
   Also handles the `--add-claude-md-note` / `--no-claude-md-note` pair
   that appends an idempotent autonomous-loop hint to `~/.claude/CLAUDE.md`.

@@ -2,7 +2,9 @@
 ~/.claude/skills/<name>/SKILL.md.
 
 Default installs every skill in `BUNDLED_SKILLS`. `--only <name>`
-installs one. `--force` overrides the no-clobber-non-symlink safety.
+installs one. `--force` overrides the no-clobber-non-symlink safety — but
+not the escape refusal, which fires whichever way the flag is set when the
+write would land outside `~/.claude/skills`.
 
 HOME is redirected per-test so we never write to the real ~/.claude.
 
@@ -234,9 +236,59 @@ class HardlinkTargetTests(InstallSkillTestBase):
 
 
 class DirectorySymlinkTests(InstallSkillTestBase):
-    """target.parent is a directory symlink (operator's canonical setup:
-    ~/.claude/skills/<name> → ~/projects/abe-skills/skills/<name>).
-    install-skill must warn on stderr then succeed (follow-into is intentional).
+    """target.parent is a directory symlink pointing OUT of ~/.claude/skills
+    (the operator's canonical setup: ~/.claude/skills/<name> →
+    ~/projects/abe-skills/skills/<name>). The write would land in a checkout
+    the operator never named on the command line, so install-skill refuses —
+    with or without --force. Issue #124.
+    """
+
+    CANONICAL_BODY = b"the operator's own skill body\n"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.canonical = self.home / "abe-skills" / "skills" / "clu-phase"
+        self.canonical.mkdir(parents=True)
+        # A real destination holding known bytes — the refusal must leave
+        # them byte-identical, which an empty directory could not prove.
+        self.canonical_skill = self.canonical / "SKILL.md"
+        self.canonical_skill.write_bytes(self.CANONICAL_BODY)
+        self.target.parent.parent.mkdir(parents=True, exist_ok=True)
+        # ~/.claude/skills/clu-phase is a symlink to the canonical dir
+        self.target.parent.symlink_to(self.canonical)
+
+    def test_refuses_directory_symlink_that_escapes_the_skills_dir(self):
+        rc, _, err = self._run("--only", "clu-phase")
+        self.assertEqual(rc, int(ExitCode.STATUS_TRANSITION))
+        # The message names the resolved destination and the recourse.
+        self.assertIn(str(self.canonical.resolve()), err)
+        self.assertIn("--only", err)
+        self.assertEqual(self.canonical_skill.read_bytes(), self.CANONICAL_BODY)
+
+    def test_force_does_not_override_the_escape_refusal(self):
+        # Issue #124: --force used to warn and write straight through into
+        # the operator's checkout.
+        rc, _, err = self._run("--only", "clu-phase", "--force")
+        self.assertEqual(rc, int(ExitCode.STATUS_TRANSITION))
+        self.assertIn(str(self.canonical.resolve()), err)
+        self.assertIn("--only", err)
+        self.assertEqual(self.canonical_skill.read_bytes(), self.CANONICAL_BODY)
+
+    def test_dry_run_refuses_instead_of_planning_an_overwrite(self):
+        # The pre-flight loop runs to completion before the --dry-run branch,
+        # so the refusal preempts "Would overwrite".
+        rc, out, err = self._run("--only", "clu-phase", "--dry-run")
+        self.assertEqual(rc, int(ExitCode.STATUS_TRANSITION))
+        self.assertNotIn("Would overwrite", out)
+        self.assertNotIn("Would write", out)
+        self.assertIn(str(self.canonical.resolve()), err)
+        self.assertEqual(self.canonical_skill.read_bytes(), self.CANONICAL_BODY)
+
+
+class EmptyDirectorySymlinkTests(InstallSkillTestBase):
+    """The refusal keys on the landing directory, not on finding a file
+    through it. An EMPTY symlinked destination used to install cleanly with
+    ExitCode.OK and no --force, writing into the operator's checkout.
     """
 
     def setUp(self) -> None:
@@ -244,19 +296,50 @@ class DirectorySymlinkTests(InstallSkillTestBase):
         self.canonical = self.home / "abe-skills" / "skills" / "clu-phase"
         self.canonical.mkdir(parents=True)
         self.target.parent.parent.mkdir(parents=True, exist_ok=True)
-        # ~/.claude/skills/clu-phase is a symlink to the canonical dir
         self.target.parent.symlink_to(self.canonical)
 
-    def test_install_skill_warns_on_directory_symlink(self):
+    def test_refuses_even_when_the_destination_is_empty(self):
         rc, _, err = self._run("--only", "clu-phase")
-        self.assertEqual(rc, int(ExitCode.OK))
-        self.assertIn("warning", err)
-        self.assertIn("symlink", err)
-        self.assertTrue((self.canonical / "SKILL.md").exists())
+        self.assertEqual(rc, int(ExitCode.STATUS_TRANSITION))
+        self.assertFalse((self.canonical / "SKILL.md").exists())
+        self.assertIn(str(self.canonical.resolve()), err)
 
-    def test_directory_symlink_warning_exit_code_zero(self):
-        rc, _, _ = self._run("--only", "clu-phase")
-        self.assertEqual(rc, int(ExitCode.OK))
+
+class MultipleEscapeTests(InstallSkillTestBase):
+    """Every escaping skill is named in one message, not one per re-run.
+
+    The pre-flight visits all seven before writing, so it has already
+    computed every escape by the time the first one is found. Reporting
+    only the first would make an operator with two symlinked skills
+    discover them one run at a time.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.escapes = {}
+        for name in ("brainstorm", "plan"):
+            canonical = self.home / "abe-skills" / "skills" / name
+            canonical.mkdir(parents=True)
+            self.escapes[name] = canonical
+            link = self.home / ".claude" / "skills" / name
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(canonical)
+
+    def test_all_escaping_skills_named_in_one_message(self):
+        rc, _, err = self._run("--force")
+        self.assertEqual(rc, int(ExitCode.STATUS_TRANSITION))
+        for name, canonical in self.escapes.items():
+            self.assertIn(name, err)
+            self.assertIn(str(canonical.resolve()), err)
+
+    def test_message_names_the_installable_skills(self):
+        # The recourse must be actionable: --only installs one skill, so the
+        # message names the ones that WOULD install, not the blocked ones.
+        rc, _, err = self._run("--force")
+        self.assertEqual(rc, int(ExitCode.STATUS_TRANSITION))
+        self.assertIn("--only clu-phase", err)
+        self.assertNotIn("--only plan", err)
+        self.assertNotIn("--only brainstorm", err)
 
 
 class ClaudeMdNoteTests(InstallSkillTestBase):
