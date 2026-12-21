@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -510,6 +511,30 @@ HARDENED_COMMAND = (
 )
 
 _BYPASS_WARNING = "bypasses Claude permission checks"
+_REWRITE_WARNING = "rewrites worker commands"
+
+# The entries that cover everything `_RTK_STUB` rewrites in the hardened recipe.
+_COVERING_ENTRIES = (
+    "Bash(git *),Bash(rtk git *),Bash(rtk ls *),Bash(rtk read *),"
+    "Bash(rtk grep *),Bash(rtk find *),Bash(rtk wc *)"
+)
+
+# RTK's hook as this repo's operator registers it.
+_RTK_HOOK = '"$HOME"/.claude/hooks/rtk hook claude'
+
+# Answers `rtk rewrite "<command>"` with what rtk 0.48.0 printed for the same
+# command, including its two success statuses: 0, and 3 for a rewrite the user
+# must still approve. A command it leaves alone prints nothing and exits 1.
+_RTK_STUB = """\
+#!/bin/sh
+[ "$1" = rewrite ] || exit 2
+case "$2" in
+  "git "*) echo "rtk $2"; exit 0 ;;
+  "gh pr"*|ls*|"grep "*|"find "*|wc*) echo "rtk $2"; exit 3 ;;
+  "cat "*) echo "rtk read ${2#cat }"; exit 3 ;;
+esac
+exit 1
+"""
 
 
 class DispatchPermissionHealthTestCase(_DoctorProjectTestCase):
@@ -567,6 +592,192 @@ class DispatchPermissionHealthTestCase(_DoctorProjectTestCase):
         rc, stdout, _ = self._run_doctor()
         self.assertEqual(rc, 0)
         self.assertNotIn(_BYPASS_WARNING, stdout)
+
+    def _doctor_with_hook(
+        self,
+        command: str,
+        *,
+        hook: str = _RTK_HOOK,
+        matcher: str | None = "Bash",
+        rtk: str | None = _RTK_STUB,
+        where: str = "user",
+        extra: dict | None = None,
+        local: str | None = None,
+        worker_path: str = "/usr/bin:/bin",
+    ) -> str:
+        """Doctor's output for a worker on `command` whose `where` settings file
+        carries `hook` plus any `extra` keys; `local` is the raw text of the
+        project's local settings. The operator's PATH holds the stub and the
+        system tools only, so the real rtk is out of reach even when `rtk` is
+        None.
+        """
+        bin_dir = Path.home() / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        stub = bin_dir / "rtk"
+        stub.unlink(missing_ok=True)
+        if rtk is not None:
+            stub.write_text(rtk)
+            stub.chmod(0o755)
+        entry: dict = {"hooks": [{"type": "command", "command": hook}]}
+        if matcher is not None:
+            entry["matcher"] = matcher
+        files = {
+            "user": Path.home() / ".claude" / "settings.json",
+            "project": self.project / ".claude" / "settings.json",
+            "local": self.project / ".claude" / "settings.local.json",
+            "flag": self.project / "worker-settings.json",
+        }
+        for path in files.values():
+            path.unlink(missing_ok=True)
+        files[where].parent.mkdir(exist_ok=True)
+        files[where].write_text(json.dumps({"hooks": {"PreToolUse": [entry]}, **(extra or {})}))
+        if local is not None:
+            files["local"].write_text(local)
+        command = command.replace(
+            "/Users/op/.config/clu/worker-settings.json", str(files["flag"])
+        )
+        self._write_cfg(command=command, path=worker_path)
+        with patch.dict(os.environ, {"PATH": f"{bin_dir}:/usr/bin:/bin"}):
+            rc, stdout, _ = self._run_doctor()
+        self.assertEqual(rc, 0)
+        return stdout
+
+    def test_never_runs_an_rtk_the_project_supplies(self) -> None:
+        # dispatch.path is project configuration and may name a directory a
+        # worker can write to; doctor runs outside the worker sandbox.
+        planted = self.project / "bin"
+        planted.mkdir()
+        ran = self.project / "planted-rtk-ran"
+        (planted / "rtk").write_text(f"#!/bin/sh\ntouch '{ran}'\n")
+        (planted / "rtk").chmod(0o755)
+        stdout = self._doctor_with_hook(HARDENED_COMMAND, worker_path=f"{planted}:/usr/bin:/bin")
+        self.assertFalse(ran.exists())
+        self.assertIn(_REWRITE_WARNING, stdout)
+
+    def test_warns_when_a_hook_rewrites_past_the_allowlist(self) -> None:
+        stdout = self._doctor_with_hook(HARDENED_COMMAND)
+        self.assertIn(_REWRITE_WARNING, stdout)
+        self.assertIn("git status becomes rtk git status — add Bash(rtk git *)", stdout)
+        self.assertIn("Hardened worker dispatch", stdout)
+
+    def test_names_the_entry_each_rewritten_command_needs(self) -> None:
+        # Allowed rule -> the rule that admits its rewritten form, no wider
+        # than the rule the operator wrote.
+        for allowed, missing in {
+            "Bash(gh *)": "Bash(rtk gh *)",
+            "Bash(git:*)": "Bash(rtk git *)",
+            "Bash(git commit *)": "Bash(rtk git commit *)",
+            "Bash(git status)": "Bash(rtk git status)",
+            # An exact rule admits that one command and nothing longer.
+            "Bash(git *),Bash(rtk git)": "Bash(rtk git *)",
+            # Allowed with no rule until the hook renames them.
+            "Edit": (
+                "Bash(rtk ls *) Bash(rtk read *) Bash(rtk grep *) Bash(rtk find *) Bash(rtk wc *)"
+            ),
+        }.items():
+            stdout = self._doctor_with_hook(HARDENED_COMMAND.replace("Bash(git *)", allowed))
+            for entry in re.findall(r"Bash\([^)]*\)", missing):
+                with self.subTest(allowed, entry=entry):
+                    self.assertIn(f"add {entry}\n", stdout)
+
+    def test_names_a_missing_entry_once(self) -> None:
+        # `ls` is sampled as an allowed rule and as a read-only command.
+        stdout = self._doctor_with_hook(HARDENED_COMMAND.replace("git *", "ls *"))
+        self.assertEqual(stdout.count("Bash(rtk ls *)"), 1)
+
+    def test_warns_wherever_the_hook_covers_bash(self) -> None:
+        cases = {
+            "no matcher": {"matcher": None},
+            "empty matcher": {"matcher": ""},
+            "wildcard matcher": {"matcher": "*"},
+            "listed among other tools": {"matcher": "Edit|Bash"},
+            "matched by a pattern": {"matcher": "^Ba"},
+            "in the project settings": {"where": "project"},
+            "in the project's local settings": {"where": "local"},
+            "in the --settings file": {"where": "flag"},
+            "flags joined to their values": {
+                "where": "flag",
+                "command": re.sub(r"(--(?:perm|sett|allow)\S+) ", r"\1=", HARDENED_COMMAND),
+            },
+            "the hyphenated allowlist flag": {
+                "command": HARDENED_COMMAND.replace("--allowedTools", "--allowed-tools")
+            },
+        }
+        for name, kwargs in cases.items():
+            with self.subTest(name):
+                stdout = self._doctor_with_hook(**{"command": HARDENED_COMMAND, **kwargs})
+                self.assertIn(_REWRITE_WARNING, stdout)
+
+    def test_unusable_settings_do_not_hide_the_hook(self) -> None:
+        # The operator's settings are outside clu's control: one doctor cannot
+        # use must neither crash it nor stop it reading the others.
+        (self.project / ".claude").mkdir()
+        for content in (
+            "{not json",
+            "[]",
+            "{}",
+            '{"hooks": [], "permissions": []}',
+            '{"hooks": {"PreToolUse": {}}, "permissions": {"allow": "Edit"}}',
+            '{"hooks": {"PreToolUse": ["x", {}, {"hooks": ["x", {"type": "http"}]}]}}',
+            '{"hooks": {"PreToolUse": [{"matcher": 3, "hooks": [{"command": 3}]}]}}',
+            '{"hooks": {"PreToolUse": [{"matcher": "(", "hooks": [{"command": "\\""}]}]}}',
+        ):
+            with self.subTest(content):
+                # The --settings file is read last, after the unusable one.
+                stdout = self._doctor_with_hook(HARDENED_COMMAND, where="flag", local=content)
+                self.assertIn(_REWRITE_WARNING, stdout)
+
+    def test_quiet_when_no_worker_command_is_lost_to_a_rewrite(self) -> None:
+        covered = HARDENED_COMMAND.replace("Bash(git *)", _COVERING_ENTRIES)
+        cases = {
+            "every rewritten form is allowed": {"command": covered},
+            "the template is not dontAsk": {
+                "command": HARDENED_COMMAND.replace("dontAsk", "acceptEdits")
+            },
+            "the template has no allowlist": {
+                "command": "claude --print --permission-mode dontAsk 'x'"
+            },
+            "every Bash command is allowed": {
+                "command": HARDENED_COMMAND.replace("Bash(git *)", "Bash")
+            },
+            "the rewritten forms are allowed in the colon spelling": {
+                "command": covered.replace(" *)", ":*)")
+            },
+            "a wildcard inside the rule admits the rewritten forms": {
+                "command": covered.replace("rtk git *", "rtk * status")
+            },
+            "rtk is not installed": {"command": HARDENED_COMMAND, "rtk": None},
+            "the hook is not rtk": {
+                "command": HARDENED_COMMAND,
+                "hook": '"$HOME"/.claude/hooks/block-unchecked-rm.sh hook claude',
+            },
+            "the rtk hook serves another agent": {
+                "command": HARDENED_COMMAND,
+                "hook": "rtk hook gemini",
+            },
+            "the settings allow the rewritten forms": {
+                "command": HARDENED_COMMAND,
+                "extra": {"permissions": {"allow": _COVERING_ENTRIES.split(",")}},
+            },
+            "the settings switch hooks off": {
+                "command": HARDENED_COMMAND,
+                "extra": {"disableAllHooks": True},
+            },
+            "the worker does not load the hook's settings": {
+                "command": HARDENED_COMMAND + " --setting-sources project,local",
+            },
+            "the hook covers other tools": {
+                "command": HARDENED_COMMAND,
+                "matcher": "Edit|BashOutput",
+            },
+            "the hook's pattern covers other tools": {
+                "command": HARDENED_COMMAND,
+                "matcher": "^(Edit|Write)$",
+            },
+        }
+        for name, kwargs in cases.items():
+            with self.subTest(name):
+                self.assertNotIn(_REWRITE_WARNING, self._doctor_with_hook(**kwargs))
 
 
 _MARKER_WARNING = "can't surface the plan slug"

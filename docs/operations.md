@@ -846,6 +846,26 @@ A per-project test command beyond `python3` needs its own entry — e.g.
 a project verified by `xcodebuild` adds `Bash(xcodebuild *)` to its
 copy of the dispatch command.
 
+**A hook that rewrites commands needs its rewritten forms allowed too.**
+Claude Code matches permission rules against the command a `PreToolUse` hook
+returns, not the one the worker wrote. RTK's hook turns `git status` into
+`rtk git status`, which `Bash(git *)` does not match, so a `dontAsk` worker is
+denied `git status`, `git diff`, and `git commit` although the allowlist
+appears to grant them. `ls`, `cat`, `grep`, `find`, and `wc` are lost the same
+way: Claude Code runs them without an entry only under their own names. If RTK
+is registered in any settings file the worker loads, including your own
+`~/.claude/settings.json`, add these to `--allowedTools`:
+
+```
+Bash(rtk git *),Bash(rtk gh *),Bash(rtk ls *),Bash(rtk read *),Bash(rtk grep *),Bash(rtk find *),Bash(rtk wc *)
+```
+
+`cat` becomes `rtk read`, hence that entry. Keep the original entries: RTK
+leaves some commands alone (`git mv`, for example), and those still match under
+their own names. Any other command you allow may need an `rtk` form as well,
+such as `Bash(rtk basedpyright *)` in this repo. `clu doctor` prints the ones
+your allowlist is missing.
+
 ### Reachable workers — `--name`, the message allowlist, and `crossSessionInbound`
 
 Three of the pieces above exist for one feature: making a running worker
@@ -929,6 +949,15 @@ the wall.
   clean. (`dispatch.repair_command` is deliberately NOT checked — it is
   parsed but inert, and warning about a permission flag in a command clu
   will never run would point the operator at a setting that does nothing.)
+- `clu doctor` also warns when RTK's hook would rewrite an allowed command into
+  a form no rule matches, and prints the entries to add. It never runs a hook:
+  it asks `rtk rewrite` about one sample command per `Bash(...)` rule, plus the
+  read-only commands above. Silence is therefore not proof for every argument.
+  RTK rewrites `python3 -m pytest` to `rtk pytest`, for example, but leaves the
+  bare `python3` sample alone. The `rtk` it asks is the one on your own PATH,
+  never one found through `dispatch.path`; if workers find another version
+  there, its rewrites may differ. It says nothing about rewriting hooks other than
+  RTK's, or about hooks registered only in managed settings or a plugin.
 - `{plan_slug}` in `dispatch.command` is load-bearing beyond the worker
   prompt: the supervisor's PID-reuse liveness checks
   (`claim_worker_alive`, the orphan reaper) match a claim's plan slug

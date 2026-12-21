@@ -1,0 +1,58 @@
+# plan-skill-p9 — clu ships the plan-skill set
+
+Phase p9 replaces clu's hand-made copy of `/plan` with the four plan-skill folders, taken from a pinned commit.
+
+## Current state
+Current: not started
+Next: vendor the pinned folders and list their files. Audit note: `test_vendored_differs_native_in_sync_is_quiet` expects the old message behaviour and must change
+Blockers: none
+Validation: none yet
+
+## Locked decisions
+- plan, commit, auto-review and tdd are one group under p8's rules, because `/plan` calls scripts and text in the other three.
+- They are copied unmodified from a recorded plan-skill commit, using its tracked files without evals and test fixtures. plan-skill's LICENSE and NOTICE.md go in `end_of_line/skills_licenses/plan-skill/` and are packaged; tdd carries its own notices inside its folder.
+- end-of-line goes under MIT (operator, 2026-12-21).
+- clu installs no hooks from plan-skill. The bundled `brainstorm` and clu's own skills are unchanged.
+- Someone who has only today's `plan` keeps it until they run `clu install-skill`; `clu doctor` and `clu init` tell them so.
+
+## Entry conditions
+- p7 done: a public commit to pin. p8 committed: file lists and groups work.
+- The operator's four skills are links into another repo; clu must keep refusing to write through them.
+
+## Work
+- Scope trace: DIRECT — clu consumes plan-skill
+- `end_of_line/skills/plan` — the pinned folder replaces the single-file fork
+- `end_of_line/skills/commit` — new, pinned
+- `end_of_line/skills/auto-review` — new, pinned
+- `end_of_line/skills/tdd` — new, pinned
+- `end_of_line/skills_licenses/plan-skill` — plan-skill's LICENSE and NOTICE.md
+- `end_of_line/skills_files.json` — the four folders' files, their group and the source commit
+- `end_of_line/skill_sync.py` — all four count as vendored, so the operator's links are not reported as problems
+- `end_of_line/cli.py` — both skill messages hide every vendored skill by name today; hide only links the operator owns, so "run `clu install-skill`" is shown when the group is incomplete
+- `tests/test_skill_drift.py` — the messages above
+- `end_of_line/skills_manifest.json` — regenerated last
+- `end_of_line/skills/clu-plan/SKILL.md` — replace "carried from /plan" and parity claims with text that stands alone
+- `pyproject.toml` — license; the regenerated packaging block and the two notices; exclude vendored files from ruff and basedpyright
+- `LICENSE` — MIT
+- `tests/test_skill_sync.py` — bundle and packaging contents
+- `README.md` — which skills ship, where they come from, the license
+
+## Decisions & findings
+- With the current upstream folder copied in, ruff reported 12 errors and basedpyright 4, all in vendored files; hence the exclusions.
+
+## Failure modes to anticipate
+- A clu user already has their own `/commit`. The group is skipped by name and clu's own skills still install.
+
+## Test scope
+- Seams: `main(["install-skill"])` and repair on a temporary HOME; the packaging block
+- Covered: `tests/test_install_skill.py` — group and conflict rules from p8
+- Extend: `tests/test_skill_sync.py` — the manifest covers every bundled file; `tests/test_skill_drift.py` — an incomplete group is reported, the operator's links are not
+- New: the packaging block names exactly the listed files and the two notices, checked without building, so the suite needs no network; upgrade from the real previous `plan`
+- Retire: `tests/test_skill_sync.py` `test_every_bundled_skill_ships_exactly_one_skill_md`; the packaging test replaces it
+- Runner: `python3 -m unittest tests.test_skill_sync tests.test_install_skill tests.test_skill_drift`
+
+## Done criteria
+- In a temporary HOME holding the previous release's skills, `clu queue add` changes no plan-skill file and says what to run; `clu install-skill` then installs all four, and each helper script `/plan` names runs.
+- A wheel built with `python3 -m pip wheel --no-deps .` holds `skills_files.json`, the manifest, exactly the listed skill files, and plan-skill's LICENSE and NOTICE.md. Installed without `-e` into a temporary environment, its `clu install-skill` installs all skills into a temporary HOME.
+- `clu install-skill --dry-run` on the operator's machine skips the four linked skills by name.
+- `python3 -m unittest discover -s tests`, `basedpyright` and `ruff check .` pass.

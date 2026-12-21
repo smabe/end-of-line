@@ -28,6 +28,7 @@ import os
 import platform
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -3096,6 +3097,7 @@ def cmd_doctor(args) -> int:
     print(f"  (source: {source})")
 
     _print_dispatch_permission_health(cfg)
+    _print_rewritten_command_health(cfg)
     _print_dispatch_marker_health(cfg)
     _print_notify_health(cfg)
     _print_quiet_hours_coverage_health(cfg)
@@ -3155,6 +3157,203 @@ def _print_dispatch_permission_health(cfg: ProjectConfig) -> None:
     print(
         '  Harden it: see "Hardened worker dispatch" in docs/operations.md '
         "(dontAsk + scoped --allowedTools + OS sandbox)."
+    )
+
+
+# Arguments that turn an allowed `<command> *` into a sample RTK rewrites. RTK
+# leaves these commands alone when they stand bare, so sampling the bare command
+# would miss the rewrite; every other command is sampled bare.
+_REWRITE_SAMPLE_ARGS = {
+    "git": " status",
+    "gh": " pr list",
+    "cat": " README.md",
+    "grep": " x README.md",
+    "find": " .",
+}
+
+# Commands Claude Code runs without an allow rule, until a hook renames them.
+_READ_ONLY_COMMANDS = ("ls *", "cat *", "grep *", "find *", "wc *")
+
+
+def _flag_values(tokens: list[str], *names: str) -> list[str]:
+    """Return every value given to a flag spelled as any of `names`.
+
+    Collects up to the next flag, because `--allowedTools` is variadic. For a
+    single-value flag the first item is its value; a prompt may follow it.
+    """
+    values: list[str] = []
+    collecting = False
+    for tok in tokens:
+        if tok.startswith("-"):
+            name, joined, value = tok.partition("=")
+            collecting = name in names and not joined
+            if name in names and joined:
+                values.append(value)
+        elif collecting:
+            values.append(tok)
+    return values
+
+
+def _allowed_bash_patterns(rules: str) -> list[str]:
+    """Return the pattern of each Bash rule in a comma- or space-joined list.
+
+    A bare `Bash` allows every command, so it reads as `*`; a trailing `:*` is
+    Claude Code's other spelling of ` *`.
+    """
+    found = re.findall(r"(?<![^\s,])Bash(?:\(([^)]+)\))?(?![^\s,])", rules)
+    return [re.sub(r":\*$", " *", pattern or "*") for pattern in found]
+
+
+def _bash_pattern_matches(pattern: str, command: str) -> bool:
+    """Match as Claude Code does: `*` is any text, and a rule whose only `*` is
+    a trailing ` *` also admits the bare command."""
+    if pattern.count("*") == 1 and command == pattern.removesuffix(" *"):
+        return True
+    return re.fullmatch(".*".join(map(re.escape, pattern.split("*"))), command) is not None
+
+
+def _worker_settings(cfg: ProjectConfig, tokens: list[str]) -> list[dict]:
+    """Return the settings a worker loads, lowest precedence first.
+
+    Skips a file that is missing or unusable. Managed settings and an inline
+    JSON `--settings` value are not read, so a hook registered only there goes
+    unreported.
+    """
+    sources = {
+        "user": _hook_settings_path(),
+        "project": cfg.project_root / ".claude" / "settings.json",
+        "local": cfg.project_root / ".claude" / "settings.local.json",
+    }
+    chosen = _flag_values(tokens, "--setting-sources")[:1]
+    names = chosen[0].split(",") if chosen else list(sources)
+    paths = [path for name, path in sources.items() if name in names]
+    paths += [cfg.project_root / value for value in _flag_values(tokens, "--settings")[:1]]
+    loaded = []
+    for path in paths:
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            loaded.append(data)
+    return loaded
+
+
+def _list_under(settings: dict, section: str, key: str) -> list:
+    """Return the list at `settings[section][key]`, or [] for any other shape."""
+    outer = settings.get(section)
+    inner = outer.get(key) if isinstance(outer, dict) else None
+    return inner if isinstance(inner, list) else []
+
+
+def _matcher_covers_bash(matcher: str) -> bool:
+    """Apply Claude Code's hook matcher rules to the Bash tool: empty or `*` is
+    every tool, plain names are an exact list, anything else is a regex."""
+    if matcher in ("", "*"):
+        return True
+    if re.fullmatch(r"[\w\-\s,|]*", matcher):
+        return "Bash" in re.split(r"\s*[|,]\s*", matcher.strip())
+    try:
+        return re.search(matcher, "Bash") is not None
+    except re.error:
+        return False
+
+
+def _runs_rtk_hook(command: str) -> bool:
+    """True when a hook command runs an executable named `rtk` as `hook claude`."""
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    return any(
+        os.path.basename(tok) == "rtk" and tokens[i + 1 : i + 3] == ["hook", "claude"]
+        for i, tok in enumerate(tokens)
+    )
+
+
+def _rtk_hook_covers_bash(settings: dict) -> bool:
+    """True when these settings run RTK's hook before Bash calls."""
+    for entry in _list_under(settings, "hooks", "PreToolUse"):
+        if not isinstance(entry, dict) or not isinstance(entry.get("hooks"), list):
+            continue
+        if not _matcher_covers_bash(str(entry.get("matcher") or "")):
+            continue
+        for hook in entry["hooks"]:
+            if isinstance(hook, dict) and _runs_rtk_hook(str(hook.get("command", ""))):
+                return True
+    return False
+
+
+def _print_rewritten_command_health(cfg: ProjectConfig) -> None:
+    """Warn when RTK's hook rewrites worker commands past the allowlist.
+
+    Claude Code matches permission rules against the command a PreToolUse hook
+    returns, not the one the worker wrote. RTK turns `git status` into
+    `rtk git status`, which `Bash(git *)` does not match, so a `dontAsk` worker
+    is denied a command its allowlist appears to grant.
+
+    Never runs a hook, because hooks have side effects: it recognizes RTK's by
+    its command and asks `rtk rewrite`, the query RTK provides for hooks, about
+    one sample per rule. That query exits 3 as well as 0 when it rewrites, so
+    only its output is read. A form RTK rewrites only for some arguments
+    (`python3 -m pytest` under `Bash(python3 *)`) is therefore not reported.
+
+    Uses the `rtk` on the operator's own PATH, never one found through
+    `dispatch.path`: that is project configuration, may name a directory a
+    worker can write to, and doctor runs outside the worker sandbox. A worker
+    whose PATH finds another version may see different rewrites.
+
+    Quiet when clean, for hooks it does not recognize, when the operator has no
+    `rtk`, and for a template it cannot parse — like the other dispatch checks.
+    """
+    try:
+        tokens = shlex.split(cfg.dispatch.command)
+    except ValueError:
+        return
+    if _flag_values(tokens, "--permission-mode")[:1] != ["dontAsk"]:
+        return
+    granted = _allowed_bash_patterns(
+        ",".join(_flag_values(tokens, "--allowedTools", "--allowed-tools"))
+    )
+    if not granted:
+        return
+    settings = _worker_settings(cfg, tokens)
+    if [s["disableAllHooks"] for s in settings if "disableAllHooks" in s][-1:] == [True]:
+        return
+    if not any(_rtk_hook_covers_bash(s) for s in settings):
+        return
+    rules = [str(rule) for s in settings for rule in _list_under(s, "permissions", "allow")]
+    allowed = granted + _allowed_bash_patterns(",".join(rules))
+    rtk = shutil.which("rtk")
+    if rtk is None:
+        return
+    findings: dict[str, str] = {}
+    for pattern in (*granted, *_READ_ONLY_COMMANDS):
+        prefix = re.sub(r" ?\*$", "", pattern)
+        wildcard = " *" if prefix != pattern else ""
+        args = _REWRITE_SAMPLE_ARGS.get(prefix, "") if wildcard else ""
+        sample = prefix + args
+        try:
+            rewritten = subprocess.run(
+                [rtk, "rewrite", sample], capture_output=True, text=True
+            ).stdout.strip()
+        except OSError:
+            return
+        if not rewritten or any(_bash_pattern_matches(p, rewritten) for p in allowed):
+            continue
+        entry = f"Bash({rewritten.removesuffix(args)}{wildcard})"
+        findings.setdefault(entry, f"{sample} becomes {rewritten}")
+    if not findings:
+        return
+    print(
+        "A Claude Code hook rewrites worker commands into forms the allowlist does not "
+        "match (dontAsk denies them):"
+    )
+    for entry, change in findings.items():
+        print(f"  {change} — add {entry}")
+    print(
+        "  Fix it: add these to --allowedTools in dispatch.command; see "
+        '"Hardened worker dispatch" in docs/operations.md.'
     )
 
 
