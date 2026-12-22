@@ -265,6 +265,8 @@ recount review findings or repairs.
   `Plan agent:` marker. Neither checks that a packet is complete or a review was
   good. Without them nothing stops a commit or a dispatch that skipped a step, so
   the steps in these files are the only protection; follow them the same way.
-- Script regressions: `scripts/fixtures/run.sh`. No prose-matching test gate.
-  The cases in `evals/evals.json` are optional behavioral evaluations for a
-  substantial workflow change, not requirements for ordinary plan use.
+- The scripts' regression tests, `skills/plan/scripts/fixtures/run.sh`, and the
+  cases in `skills/plan/evals/evals.json` are in the repository this skill comes
+  from, https://github.com/smabe/plan-skill; an installed copy may lack them. The
+  cases are optional behavioral evaluations for a substantial workflow change,
+  not requirements for ordinary plan use. No prose-matching test gate.

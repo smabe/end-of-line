@@ -27,6 +27,7 @@ end_of_line = [
     # BEGIN skill files (scripts/gen_skill_manifest.py writes this from skills_files.json)
     "skills/audit-skill/SKILL.md",
     "skills/auto-review/SKILL.md",
+    "skills/auto-review/NOTICE.md",
     "skills/auto-review/references/review-contract.md",
     "skills/auto-review/scripts/peer-review.sh",
     "skills/auto-review/scripts/phase-review.py",

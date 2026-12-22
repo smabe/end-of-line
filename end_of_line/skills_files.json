@@ -16,13 +16,14 @@
     "auto-review": {
       "files": {
         "SKILL.md": "644",
+        "NOTICE.md": "644",
         "references/review-contract.md": "644",
         "scripts/peer-review.sh": "755",
         "scripts/phase-review.py": "755",
         "scripts/selftest.sh": "755"
       },
       "source": {
-        "commit": "1d122fef1e9fc5133a3c6acd56fe39dc63de8fae",
+        "commit": "dd3206c2d2c2aa4c0f63e7b54f49fc9896cdc11a",
         "repo": "https://github.com/smabe/plan-skill"
       }
     },
@@ -58,7 +59,7 @@
         "scripts/session-files.py": "755"
       },
       "source": {
-        "commit": "1d122fef1e9fc5133a3c6acd56fe39dc63de8fae",
+        "commit": "dd3206c2d2c2aa4c0f63e7b54f49fc9896cdc11a",
         "repo": "https://github.com/smabe/plan-skill"
       }
     },
@@ -77,7 +78,7 @@
         "scripts/transcript-order.py": "755"
       },
       "source": {
-        "commit": "1d122fef1e9fc5133a3c6acd56fe39dc63de8fae",
+        "commit": "dd3206c2d2c2aa4c0f63e7b54f49fc9896cdc11a",
         "repo": "https://github.com/smabe/plan-skill"
       }
     },
@@ -89,7 +90,7 @@
         "tests.md": "644"
       },
       "source": {
-        "commit": "1d122fef1e9fc5133a3c6acd56fe39dc63de8fae",
+        "commit": "dd3206c2d2c2aa4c0f63e7b54f49fc9896cdc11a",
         "repo": "https://github.com/smabe/plan-skill"
       }
     }
