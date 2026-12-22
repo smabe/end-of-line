@@ -1094,7 +1094,7 @@ tells you, rather than leaving a half-archived plan behind.
 ## Type-check gate — basedpyright (this repo)
 
 Since #89 drained the repo to zero basedpyright errors, the type check
-is a hard gate at three layers. Each layer pins or floats differently —
+is a hard gate in the places below. Each pins or floats differently —
 this is what runs where:
 
 - **Clean-clone canary** (`scripts/canary.sh`, weekly LaunchAgent):
@@ -1116,6 +1116,9 @@ this is what runs where:
   gate holds inside hardened workers; `test_command` stays pure-suite
   for the merge gate. This uses whatever `basedpyright` is on the dispatch
   PATH — keep it matched to the pin (below).
+- **Refresh workflow** (`.github/workflows/refresh-plan-skill.yml`): installs
+  the `dev` extra like the canary, on Linux with Python 3.11, and reports the
+  result in its pull request.
 - **Local development**: the recommended pipx install floats unless you
   match it by hand. After any pin bump:
   `pipx install basedpyright==1.39.7 --force`. Skew between local and
@@ -1124,6 +1127,65 @@ this is what runs where:
 
 Exit-code contract (pyright CLI): 0 = clean, 1 = type errors; warnings
 alone exit 0. So bare `basedpyright` is a valid hard-gate command.
+
+## Refreshing the plan-skill set
+
+`/plan`, `/commit`, `/auto-review` and `/tdd` are copies, edited only in
+[plan-skill](https://github.com/smabe/plan-skill). A push to its main starts
+`.github/workflows/refresh-plan-skill.yml` here, which opens one pull request
+from the branch `refresh-plan-skill`, or updates the one that is open. It never
+merges. The description links to what changed in plan-skill and has the result of
+each check: ruff, basedpyright, the test suite, and a wheel that is built,
+installed, and asked to install its skills. If a check failed, the pull request
+is a draft and the run is red.
+
+Every run rebuilds the branch from this repository's main and the newest commit
+of plan-skill's main, and replaces what was there. So do not commit to that
+branch: correct the skill in plan-skill, or clu on main, and let it run again. A
+push that changes no shipped file and no notice opens nothing, and the commit
+recorded in `end_of_line/skills_files.json` stays the last one clu took a file
+from.
+
+GitHub does not start other workflows for a pull request made with the workflow's
+own token until a person approves them, which is why the checks run before the
+pull request is updated and are reported in its description.
+
+### What it needs on GitHub
+
+- **In plan-skill**, the Actions secret `CLU_REFRESH_TOKEN`: a fine-grained
+  personal access token for the repository `smabe/end-of-line` alone, with the
+  permission "Actions: Read and write" and nothing else. With it plan-skill can
+  start workflows here, and also cancel, repeat or disable them, but not change
+  code. It expires on the date chosen when it is made. From then on the workflow
+  `notify clu` in plan-skill's Actions tab fails and says so; store a new token
+  under the same name and re-run it.
+- **Here**, Settings, Actions, General, Workflow permissions: "Allow GitHub
+  Actions to create and approve pull requests". Without it the run pushes the
+  branch and then fails with a message that names this setting. Start the
+  workflow again after changing it; "Re-run failed jobs" is refused, because the
+  stored result may be older than the branch.
+
+### By hand
+
+In this repository's Actions tab, "Refresh plan-skill" has a "Run workflow"
+button. `commit` takes a certain commit of plan-skill's main instead of the
+newest one; the next push there replaces it with the newest again.
+
+Without GitHub, on a clean tree:
+
+```bash
+git -C ~/projects/plan-skill pull
+python3 scripts/refresh_plan_skill.py ~/projects/plan-skill
+git add end_of_line pyproject.toml         # the two checks below read what is staged
+python3 -m unittest discover -s tests
+python3 scripts/check_wheel.py             # needs the network
+```
+
+The script takes the files from the checkout's current commit, never from its
+working tree, so edits that are not committed there stay out. `--commit` names
+another one. The same commit always gives the same files. If the suite reports
+a listed file that Git does not track, `.gitignore` matches its name: add that
+one file with `git add -f`.
 
 ## Per-plan worktrees
 

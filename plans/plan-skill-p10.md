@@ -3,11 +3,11 @@
 Phase p10 makes a push to plan-skill's main open a pull request in end-of-line that updates clu's copy, with the test result in it.
 
 ## Current state
-Current: not started
-Next: write the refresh script against a local plan-skill checkout
+Current: built, reviewed and committed in end-of-line; not pushed. `notify-clu.yml` is written in the plan-skill worktree `~/projects/plan-skill-worktrees/notify-clu` (branch `notify-clu`), not committed. The proof on GitHub is open
+Next: after the two operator steps, push end-of-line's `main`; then in plan-skill commit, land and push `notify-clu.yml` (expect a green refresh run and no pull request), then the two proof changes one by one
 Blockers: two GitHub settings only the operator can make, needed for Done criteria: the token as the secret `CLU_REFRESH_TOKEN` in plan-skill, and pull requests from Actions in end-of-line; asked 2026-12-21
 Operator, 2026-12-21: "let's go with the automated sync when ready", then told which pushes that covers: end-of-line's local commits of this plan with this phase, and in plan-skill the `notify-clu.yml` commit and two small real changes
-Validation: none yet
+Validation: 2675 tests pass on macOS (Python 3.14 and 3.11) and in a Linux container (3.11); basedpyright, ruff, actionlint and the manifest check pass. The workflow's own scripts ran in a Linux container against local copies and a stand-in for `gh`. The script run by hand on macOS gave the same Git tree. Codex approved after two rounds
 
 ## Locked decisions
 - plan-skill starts the refresh through `workflow_dispatch` when its main changes; end-of-line does not poll on a schedule. GitHub disables schedules in public repos after 60 days without activity, and end-of-line had gone 107 days without a push.
@@ -30,9 +30,16 @@ Validation: none yet
 - `~/projects/plan-skill/.github/workflows/notify-clu.yml` — on a push to main, start the refresh
 
 ## Decisions & findings
-- From p9: repair the open findings in its shard here, and correct in plan-skill the two paths `/plan` names that clu leaves out. That correction can be one of the two small changes the proof needs.
+- From p9: repair the open findings in its shard here, and correct in plan-skill the two paths `/plan` names that clu leaves out. The two small real changes for the proof: that correction, and then a new file `skills/auto-review/NOTICE.md` that carries the review kit's credits and the license reference into installed copies, as `tdd` already does.
+- A push that changes no shipped file and no notice opens no pull request: it would carry only a new commit id. The recorded commit then stays the last one whose files clu took.
 - The checks run inside the refresh job. GitHub holds any workflow started by a pull request made with the workflow's own token until a person approves it, so the description carries the evidence instead.
 - All 2588 tests passed in a Linux container on Python 3.11. ruff and basedpyright have not been run on Linux yet.
+- Built as two jobs of one workflow: `check` runs the tests with a read-only token, `publish` runs no repository code and holds the token that can push. The patch passes between them with its checksum.
+- Added beyond the Work list: `scripts/check_wheel.py`, the wheel check as one command.
+- When clu's main already has every file while a refresh pull request is open, the workflow turns it into a draft that says to close it.
+- The token can also cancel, re-run, disable and delete workflow runs in end-of-line; `docs/operations.md` says so.
+- The eight open findings of p9 are repaired here. A `--dry-run` that finds nothing to install now exits 0.
+- Test-first order is unverified for: the packaging block assertion for a new file, the refusals of links, odd names and a missing `SKILL.md` (each seen to fail after its guard was taken out again), and the case of a folder that can be entered but not listed.
 
 ## Failure modes to anticipate
 - plan-skill code runs in end-of-line's job. The refresh only copies files and never executes them, and the job holds no secret beyond the workflow token.

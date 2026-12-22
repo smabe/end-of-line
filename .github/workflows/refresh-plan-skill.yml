@@ -1,0 +1,325 @@
+# Brings clu's copy of the plan-skill set up to plan-skill's main, checks the
+# result, and opens or updates one pull request with it. It never merges.
+#
+# plan-skill starts this when its main changes (.github/workflows/notify-clu.yml
+# there); the button in the Actions tab does the same by hand. How it works, the
+# token and the settings it needs: docs/operations.md, "Refreshing the plan-skill
+# set".
+#
+# Two jobs, because `check` runs this repository's code, packages from PyPI, and
+# whatever the test suite runs of the new skill files. None of that may see a
+# token that can write, so `check` holds a read-only one and hands its result over
+# as a patch, stored before any package is installed. `publish` executes nothing
+# from the repository, and only its last step sees the token that can push.
+name: Refresh plan-skill
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "A commit of plan-skill's main to take instead of the newest one, as 40 characters"
+        type: string
+        default: ""
+      pushed_commit:
+        description: "Leave empty. plan-skill fills this in; the newest commit is taken all the same"
+        type: string
+        default: ""
+
+permissions: {}
+
+# One at a time, and never cut off between the push and the pull request. GitHub
+# keeps only the newest waiting run and cancels the others, which loses nothing:
+# each run takes what is newest on both sides when it starts.
+concurrency:
+  group: refresh-plan-skill
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      attempt: ${{ github.run_attempt }}
+      base: ${{ steps.refresh.outputs.base }}
+      old: ${{ steps.refresh.outputs.old }}
+      new: ${{ steps.upstream.outputs.commit }}
+      changed: ${{ steps.refresh.outputs.changed }}
+      patch_sha256: ${{ steps.refresh.outputs.patch_sha256 }}
+      ruff: ${{ steps.ruff.outcome }}
+      types: ${{ steps.types.outcome }}
+      tests: ${{ steps.tests.outcome }}
+      wheel: ${{ steps.wheel.outcome }}
+      wheel_files: ${{ steps.wheel.outputs.files }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Not the commit this run was started for: main may have moved while
+          # the run was waiting.
+          ref: main
+          # Several tests compare with older commits.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Choose the plan-skill commit
+        id: upstream
+        env:
+          # Anybody who holds the token can put anything in these, so they reach
+          # the script as variables and are checked before they are used or shown.
+          COMMIT: ${{ inputs.commit }}
+          PUSHED_COMMIT: ${{ inputs.pushed_commit }}
+        run: |
+          # Bare, because the refresh reads Git's objects and needs no files.
+          git clone --quiet --bare --single-branch --branch main \
+            https://github.com/smabe/plan-skill "$RUNNER_TEMP/plan-skill"
+          for given in "$COMMIT" "$PUSHED_COMMIT"; do
+            if [ -z "$given" ]; then continue; fi
+            if ! [[ $given =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::The commit given is not a full commit id of 40 characters."
+              exit 1
+            fi
+            if ! git -C "$RUNNER_TEMP/plan-skill" merge-base --is-ancestor "$given" refs/heads/main; then
+              echo "::error::Commit $given is not on plan-skill's main."
+              exit 1
+            fi
+          done
+          newest=$(git -C "$RUNNER_TEMP/plan-skill" rev-parse refs/heads/main)
+          echo "commit=${COMMIT:-$newest}" >>"$GITHUB_OUTPUT"
+
+      - name: Refresh clu's copy
+        id: refresh
+        env:
+          NEW: ${{ steps.upstream.outputs.commit }}
+        run: |
+          {
+            echo "base=$(git rev-parse HEAD)"
+            echo "old=$(jq -r .skills.plan.source.commit end_of_line/skills_files.json)"
+          } >>"$GITHUB_OUTPUT"
+          python3 scripts/refresh_plan_skill.py "$RUNNER_TEMP/plan-skill" --commit "$NEW"
+          # Forced, or a file whose name .gitignore matches would be left out
+          # without a word. Staged, because the checks read Git's index.
+          git add --force --all end_of_line pyproject.toml
+          if git diff --cached --quiet; then
+            echo "changed=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --cached --stat
+          mkdir "$RUNNER_TEMP/refresh"
+          git diff --cached --binary --full-index >"$RUNNER_TEMP/refresh/changes.patch"
+          sum=$(sha256sum "$RUNNER_TEMP/refresh/changes.patch")
+          {
+            echo "patch_sha256=${sum%% *}"
+            echo "changed=true"
+          } >>"$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.refresh.outputs.changed == 'true'
+        with:
+          # An attempt never meets the patch of an earlier one under its name.
+          name: refresh-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/refresh/changes.patch
+          if-no-files-found: error
+          retention-days: 7
+
+      # From here on a failure ends up in the pull request, not here. When this
+      # step fails, so do the checks that need what it installs.
+      - name: Install the package and the pinned tools
+        if: steps.refresh.outputs.changed == 'true'
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -e ".[dev]"
+
+      - name: ruff
+        id: ruff
+        if: steps.refresh.outputs.changed == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: '"$RUNNER_TEMP/venv/bin/ruff" check .'
+
+      - name: basedpyright
+        id: types
+        if: steps.refresh.outputs.changed == 'true'
+        continue-on-error: true
+        timeout-minutes: 10
+        run: '"$RUNNER_TEMP/venv/bin/basedpyright"'
+
+      - name: Test suite
+        id: tests
+        if: steps.refresh.outputs.changed == 'true'
+        continue-on-error: true
+        timeout-minutes: 25
+        run: '"$RUNNER_TEMP/venv/bin/python" -m unittest discover -s tests'
+
+      - name: Wheel
+        id: wheel
+        if: steps.refresh.outputs.changed == 'true'
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          status=0
+          python3 scripts/check_wheel.py >"$RUNNER_TEMP/wheel.txt" || status=$?
+          cat "$RUNNER_TEMP/wheel.txt"
+          files=$(jq -Rnc '[inputs | select(startswith("skills/"))]' "$RUNNER_TEMP/wheel.txt")
+          echo "files=$files" >>"$GITHUB_OUTPUT"
+          exit "$status"
+
+  publish:
+    needs: check
+    # Also after a failed check, but not when there is nothing to publish because
+    # the refresh itself failed.
+    if: ${{ !cancelled() && needs.check.outputs.changed != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      BRANCH: refresh-plan-skill
+      OLD: ${{ needs.check.outputs.old }}
+      NEW: ${{ needs.check.outputs.new }}
+      CHANGED: ${{ needs.check.outputs.changed }}
+    steps:
+      - name: Refuse the result of an earlier attempt
+        env:
+          CHECKED_IN: ${{ needs.check.outputs.attempt }}
+        run: |
+          # "Re-run failed jobs" repeats only this job, with a patch that may be
+          # older by now than what the branch already holds.
+          if [ "$CHECKED_IN" != "$GITHUB_RUN_ATTEMPT" ]; then
+            echo "::error::These checks are from an earlier attempt. Use \"Re-run all jobs\" or start the workflow again."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.base }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.check.outputs.changed == 'true'
+        with:
+          name: refresh-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/refresh
+
+      - name: Commit the refresh
+        if: needs.check.outputs.changed == 'true'
+        env:
+          PATCH_SHA256: ${{ needs.check.outputs.patch_sha256 }}
+        run: |
+          # The packages installed after the patch was stored must not have
+          # replaced it.
+          echo "$PATCH_SHA256  $RUNNER_TEMP/refresh/changes.patch" | sha256sum --check --strict
+          git apply --index --whitespace=nowarn "$RUNNER_TEMP/refresh/changes.patch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cat >"$RUNNER_TEMP/message" <<MESSAGE
+          Refresh the plan-skill set to ${NEW:0:7}
+
+          Why: plan-skill's main changed, and clu ships a copy of its skills.
+
+          What's new: https://github.com/smabe/plan-skill/compare/$OLD...$NEW
+
+          Under the hood: written by scripts/refresh_plan_skill.py.
+
+          Tests: the results are in the pull request.
+          MESSAGE
+          git commit --quiet --file "$RUNNER_TEMP/message"
+
+      - name: Open or update the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUFF: ${{ needs.check.outputs.ruff }}
+          TYPES: ${{ needs.check.outputs.types }}
+          TESTS: ${{ needs.check.outputs.tests }}
+          WHEEL: ${{ needs.check.outputs.wheel }}
+          WHEEL_FILES: ${{ needs.check.outputs.wheel_files }}
+        run: |
+          pulls="repos/$GITHUB_REPOSITORY/pulls"
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          upstream=https://github.com/smabe/plan-skill
+          body="$RUNNER_TEMP/body.md"
+          number=$(gh api --method GET "$pulls" -f state=open -f base=main \
+            -f head="$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq '.[0].number // empty')
+
+          if [ "$CHANGED" != true ]; then
+            echo "clu's main already has every file of plan-skill $NEW."
+            if [ -z "$number" ]; then exit 0; fi
+            # Merging it would now take clu away from plan-skill's main.
+            printf '%s\n' "**Nothing is left to merge here; close this pull request.** clu's main already has every file of plan-skill [\`${NEW:0:7}\`]($upstream/commit/$NEW)." \
+              "" "Found by [this run]($run_url). The next change of a shipped file updates this pull request." >"$body"
+            gh pr ready "$number" --undo --repo "$GITHUB_REPOSITORY"
+            gh api --method PATCH "$pulls/$number" -F body=@"$body" --jq .html_url
+            exit 0
+          fi
+
+          failed=0
+          row() { # name, outcome
+            local result=passed
+            if [ "$2" != success ]; then
+              result="**failed**"
+              failed=$((failed + 1))
+            fi
+            printf '| %s | %s |\n' "$1" "$result"
+          }
+          {
+            echo "Takes plan-skill [\`${NEW:0:7}\`]($upstream/commit/$NEW). [What changed there since clu's copy]($upstream/compare/$OLD...$NEW)."
+            echo
+            echo "| Check | Result |"
+            echo "|---|---|"
+            row "ruff" "$RUFF"
+            row "basedpyright" "$TYPES"
+            row "Test suite, Python 3.11 on Linux" "$TESTS"
+            row "Wheel: holds the listed skill files, and its \`clu install-skill\` installs them" "$WHEEL"
+            echo
+            if [ "$failed" -gt 0 ]; then
+              echo "**A check failed, so this is a draft.**"
+              echo
+            fi
+            echo "The checks ran in [this run]($run_url), before this pull request was updated."
+            echo
+            echo "<details><summary>Skill files in the wheel</summary>"
+            echo
+            echo '```text'
+            jq -r '.[]?' <<<"${WHEEL_FILES:-[]}"
+            echo '```'
+            echo
+            echo "</details>"
+            echo
+            echo "Every refresh rebuilds this branch from main and replaces it, so a commit added here is lost. Make a correction in plan-skill, or on main."
+          } >"$body"
+          draft=$([ "$failed" -gt 0 ] && echo true || echo false)
+          title="Refresh the plan-skill set to ${NEW:0:7}"
+
+          # A draft before the failing files arrive, and ready only after good
+          # ones have, so that it can never be merged with files that failed.
+          if [ -n "$number" ] && [ "$draft" = true ]; then
+            gh pr ready "$number" --undo --repo "$GITHUB_REPOSITORY"
+          fi
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' \
+            push --quiet --force "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "HEAD:refs/heads/$BRANCH"
+          if [ -n "$number" ]; then
+            gh api --method PATCH "$pulls/$number" -f title="$title" -F body=@"$body" --jq .html_url
+            if [ "$draft" = false ]; then
+              gh pr ready "$number" --repo "$GITHUB_REPOSITORY"
+            fi
+          elif ! gh api --method POST "$pulls" -f title="$title" -f head="$BRANCH" -f base=main \
+            -F draft="$draft" -F body=@"$body" --jq .html_url; then
+            echo "::error::The branch $BRANCH is pushed, but its pull request could not be opened. If the message above says that GitHub Actions is not permitted to create pull requests: in this repository's Settings, under Actions, General, Workflow permissions, tick \"Allow GitHub Actions to create and approve pull requests\", save, and start this workflow again."
+            exit 1
+          fi
+
+          if [ "$failed" -gt 0 ]; then
+            echo "::error::$failed of the checks failed; the pull request is a draft."
+            exit 1
+          fi

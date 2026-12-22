@@ -59,7 +59,7 @@ from . import db
 #   link       — the file itself is a symlink that resolves
 #   absent     — nothing there
 #   broken     — a symlink whose destination does not exist, in the file's own
-#                place or in that of the skill's folder
+#                place, in that of the skill's folder, or above it
 #   unreadable — something is there, but its bytes could not be read
 Placement = Literal["file", "link", "absent", "broken", "unreadable"]
 
@@ -427,7 +427,7 @@ def scan(names: Iterable[str] | None = None) -> list[SkillStatus]:
         placement, content, installed = _classify(
             target, None if dropped else bundled_bytes(name, path)
         )
-        if _dangles(installed_path(name).parent):
+        if _behind_a_dead_link(installed_path(name)):
             # Nothing there to read, but not free to write either.
             placement = "absent" if dropped else "broken"
         provenance: Provenance = "absent"
@@ -632,6 +632,17 @@ class InstallPlan:
         return all(f.dropped or why in FORCE_OVERRIDES for f, why in self.problems)
 
     @property
+    def closed_folder(self) -> Path | None:
+        """A folder the install has to write to and may not, or None. No problem
+        of the plan: the write is tried and its failure reported. But a message
+        must not recommend an install that is going to fail."""
+        for f in self.files:
+            nearest = next(p for p in f.target.parents if os.path.isdir(p))
+            if not os.access(nearest, os.W_OK | os.X_OK):
+                return nearest
+        return None
+
+    @property
     def replaced(self) -> list[tuple[FileStatus, str]]:
         """The links in a file's own place, which the install puts a file over.
         What they lead to is not touched, so they are no problem, but a message
@@ -676,7 +687,9 @@ def _install_problem(f: FileStatus) -> str | None:
         return "symlink"
     if f.placement == "unreadable":
         # A link counts as a file: it can be replaced whatever it leads to.
-        there = os.path.lexists(f.target) and not os.path.isdir(f.target)
+        there = os.path.islink(f.target) or (
+            os.path.lexists(f.target) and not os.path.isdir(f.target)
+        )
         return "unreadable" if there else "blocked"
     # A link in the file's own place is replaced, never written through, so
     # neither it nor what it points at is lost.
@@ -702,7 +715,7 @@ def _lands_in_place(f: FileStatus) -> bool:
     path: a linked `~/.claude` is fine for an install the operator asked for.
     """
     folder = installed_path(f.skill).parent
-    if _leads_away(folder):
+    if _leads_away(folder) or _behind_a_dead_link(folder):
         return False
     return os.path.realpath(f.target.parent) == str((_real(folder) / f.path).parent)
 
@@ -725,6 +738,13 @@ def _dangles(path: Path) -> bool:
     return False
 
 
+def _behind_a_dead_link(path: Path) -> bool:
+    """Whether a folder on the way to `path` is a link to nothing, such as a
+    `~/.claude` into dotfiles that were moved. Nothing can be written there, not
+    even by creating the missing folders."""
+    return any(map(_dangles, path.parents))
+
+
 def _leads_away(folder: Path) -> bool:
     """Whether a skill's folder is a link clu does not write through: to nothing,
     out of `~/.claude/skills`, to that folder itself, or into the folder of
@@ -740,6 +760,9 @@ def _leads_away(folder: Path) -> bool:
 
     root, parents = landing(folder.parent), landing(folder).parents
     others = {landing(folder.parent / name) for name in bundled_skills() if name != folder.name}
+    # One that is itself linked to the skills folder or above it would make every
+    # folder in there look like its own.
+    others -= {root, *root.parents}
     return _dangles(folder) or root not in parents or bool(others & {landing(folder), *parents})
 
 
@@ -782,7 +805,11 @@ def _culprit(f: FileStatus, reason: str) -> tuple[Path, str]:
         if os.path.islink(folder):
             return _linked(folder)
         return folder, UNREADABLE if os.path.isdir(folder) else "occupied by a file"
-    return f.target, "occupied by a folder" if os.path.isdir(f.target) else UNREADABLE
+    if not os.path.isdir(f.target):
+        return f.target, UNREADABLE
+    if os.path.islink(f.target):
+        return _linked(f.target)
+    return f.target, "occupied by a folder"
 
 
 UNREADABLE = "unreadable: check permissions"
@@ -791,7 +818,9 @@ UNREADABLE = "unreadable: check permissions"
 def _linked(link: Path) -> tuple[Path, str]:
     if _dangles(link):
         return link, "linked to nothing"
-    closed = "" if os.access(link, os.R_OK) else f", {UNREADABLE}"
+    # A folder is used by entering it, which takes another permission than reading.
+    needed = os.X_OK if os.path.isdir(link) else os.R_OK
+    closed = "" if os.access(link, needed) else f", {UNREADABLE}"
     return link, f"linked to {_real(link)}{closed}"
 
 

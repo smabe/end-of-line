@@ -1853,17 +1853,20 @@ generated from it.
 - `groups` names skills that call each other's files. A group is installed,
   upgraded and refused as one.
 - `source` is only for a skill copied from another repository, and records
-  the commit it was copied from. No code reads it.
+  the commit it was copied from. Only `scripts/refresh_plan_skill.py`, which
+  writes it, and its workflow, which links to what changed since, use it.
 
 The `plan-skill` group (`plan`, `commit`, `auto-review`, `tdd`) is copied
 unmodified from <https://github.com/smabe/plan-skill> at that commit, without
 its evals and test fixtures. Change those files there, not here: an edit here is
-lost at the next copy. ruff and basedpyright skip the four folders for the same
+lost at the next copy. `scripts/refresh_plan_skill.py` makes that copy and this
+part of the list, normally from a workflow that opens a pull request; see
+"Refreshing the plan-skill set" in [`operations.md`](operations.md). ruff and basedpyright skip the four folders for the same
 reason. The repository's LICENSE and NOTICE.md are in
 `end_of_line/skills_licenses/plan-skill/` and have to stay in the wheel. No
 hooks are installed for these skills.
 
-After changing the list or any bundled skill file, run
+After changing the list or any other bundled skill file by hand, run
 `python3 scripts/gen_skill_manifest.py` and commit the result. It rewrites the
 marked block of `pyproject.toml` and adds fingerprints to
 `skills_manifest.json`; `--check` only reports. Two rules it exists to keep:
@@ -1880,7 +1883,8 @@ marked block of `pyproject.toml` and adds fingerprints to
 
 - `FileStatus` — frozen dataclass for one file: `key`, `skill`, `path`,
   `target` (Path), `mode` (the listed one), `placement` (`"file" | "link" |
-  "absent" | "broken" | "unreadable"`), `content` (`"in_sync" | "differs" |
+  "absent" | "broken" | "unreadable"`; `broken` also when a folder above the
+  skill, such as `~/.claude`, is a link to nothing), `content` (`"in_sync" | "differs" |
   "unknown"`), `writable`, `provenance` (`"recognized" | "foreign" |
   "absent"`), `executable`, `dropped` (clu shipped it once and no longer
   does), `recorded` (the install record has it, so foreign bytes are an edit of
@@ -1956,7 +1960,10 @@ string when they are unusable), `shipped_fingerprints`.
 - `plan_install()` is also what the messages ask before they recommend a
   command: `clu install-skill` is only named when it would go ahead, for one
   unit, and together with every file it would overwrite and every link it would
-  replace.
+  replace. When clu may not write to the folder (`InstallPlan.closed_folder`),
+  the messages name the folder instead. When something else is in the way, the
+  line of `clu queue add` and `clu init` points to `clu install-skill --dry-run`,
+  once: that writes nothing, lists what is in the way, and exits 0.
 - `install` is looser than `repair` about links: a linked `~/.claude` is fine,
   and a link in a file's own place is replaced. A linked folder that would
   carry the write out of the skill's own folder is refused, `--force` or not,

@@ -285,13 +285,13 @@ class DirectorySymlinkTests(InstallSkillTestBase):
         self.assertIn("nothing to install", err)
         self.assertEqual(self.canonical_skill.read_bytes(), self.CANONICAL_BODY)
 
-    def test_dry_run_refuses_instead_of_planning_an_overwrite(self):
-        # The pre-flight loop runs to completion before the --dry-run branch,
-        # so the refusal preempts "Would overwrite".
+    def test_dry_run_reports_a_skip_instead_of_planning_an_overwrite(self):
+        # A preview with nothing left to install has done what was asked: other
+        # commands send the operator here to see what is in the way.
         rc, out, err = self._run("--only", "clu-phase", "--dry-run")
-        self.assertEqual(rc, int(ExitCode.STATUS_TRANSITION))
-        self.assertNotIn("Would overwrite", out)
-        self.assertNotIn("Would write", out)
+        self.assertEqual(rc, int(ExitCode.OK))
+        self.assertEqual(out, "")
+        self.assertNotIn("error:", err)
         self.assertIn(str(self.canonical.resolve()), err)
         self.assertEqual(self.canonical_skill.read_bytes(), self.CANONICAL_BODY)
 
@@ -923,6 +923,62 @@ class MultiFileInstallTests(InstallSkillTestBase):
 
                 self.assertIn(f"skipped plan, commit: {self.skills}/commit (linked to", err)
                 self.assertEqual(self._installed(), before)
+
+    def test_another_skill_linked_to_the_skills_root_is_not_this_links_fault(self):
+        for root in (".", str(self.skills.parent)):
+            with self.subTest(solo=root):
+                shutil.rmtree(self.skills, ignore_errors=True)
+                self._ship_group()
+                (self.skills / "commit-v2").mkdir(parents=True)
+                (self.skills / "commit").symlink_to("commit-v2")
+                (self.skills / "solo").symlink_to(root)
+
+                rc, _, err = self._run("--only", "commit")
+
+                self.assertEqual((rc, err), (int(ExitCode.OK), ""))
+                self.assertEqual(
+                    (self.skills / "commit-v2" / "SKILL.md").read_bytes(), b"# commit\n"
+                )
+
+    def test_a_dead_link_above_every_skill_is_refused_and_named(self):
+        self._ship("new")
+        claude = self.home / ".claude"
+        for link in (claude, claude / "skills"):
+            for argv in (["--dry-run"], [], ["--force"]):
+                with self.subTest(link.name, argv=argv):
+                    if claude.is_symlink():
+                        claude.unlink()
+                    shutil.rmtree(claude, ignore_errors=True)
+                    link.parent.mkdir(exist_ok=True)
+                    link.symlink_to(self.home / "not-mounted")
+
+                    _, out, err = self._run(*argv)
+
+                    self.assertEqual(out, "")
+                    for name in ("plan", "solo"):
+                        self.assertIn(f"skipped {name}: {link} (linked to nothing)", err)
+
+    def test_a_skill_md_linked_to_a_folder_is_replaced_like_any_other_link(self):
+        self._ship("new")
+        elsewhere = Path(self.tmp.name) / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "mine.md").write_bytes(b"# mine\n")
+        skill_md = self.skills / "solo" / "SKILL.md"
+        skill_md.parent.mkdir(parents=True)
+        skill_md.symlink_to(elsewhere)
+
+        _, _, err = self._run("--only", "solo")
+
+        self.assertEqual(
+            err.splitlines()[0],
+            "skipped solo: `clu install-skill --only solo --force` would overwrite "
+            f"{skill_md} (linked to {elsewhere.resolve()})",
+        )
+        rc, _, _ = self._run("--only", "solo", "--force")
+        self.assertEqual(rc, int(ExitCode.OK))
+        self.assertFalse(skill_md.is_symlink())
+        self.assertEqual(skill_md.read_bytes(), b"# solo new\n")
+        self.assertEqual([p.name for p in elsewhere.iterdir()], ["mine.md"])
 
     # --- files dropped upstream -------------------------------------------
 

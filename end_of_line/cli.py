@@ -2512,7 +2512,8 @@ def _refuse_on_unreadable_queue(orch_dir: Path, exc: BaseException) -> int:
 
 def _install_advice(plan: skill_sync.InstallPlan) -> str | None:
     """The command that installs this skill or group, with everything of the
-    operator's that it would touch, or None while it would be refused.
+    operator's that it would touch, or None while it would be refused. When clu
+    may not write there, the folder instead, because the command would fail.
 
     One sentence, because `--force` acts on the whole unit: advice that names
     one file and overwrites another costs the operator the other. `--only`
@@ -2520,6 +2521,8 @@ def _install_advice(plan: skill_sync.InstallPlan) -> str | None:
     """
     if not plan.force_helps:
         return None
+    if closed := plan.closed_folder:
+        return f"clu may not write to {closed}: check permissions"
     force = " --force" if plan.problems else ""
     command = f"`clu install-skill --only {plan.unit[0]}{force}`"
     leftovers = [*(p for p in plan.problems if p[0].dropped), *plan.kept]
@@ -2537,19 +2540,23 @@ def _install_advice(plan: skill_sync.InstallPlan) -> str | None:
 
 def _left_alone(
     refused: list[tuple[skill_sync.FileStatus, str]], plans: list[skill_sync.InstallPlan]
-) -> tuple[list[str], list[str]]:
-    """What `repair()` refused, one entry per skill or group, and what is in the
-    way of all of them, such as a linked `~/.claude`.
+) -> tuple[list[str], list[str], bool]:
+    """What `repair()` refused, one entry per skill or group; what is in the way
+    of all of them, such as a linked `~/.claude`; and whether `clu install-skill
+    --dry-run` has more to say about it.
 
     An entry names everything held back and then what is at fault, because one
     file keeps its whole skill, and the skill its whole group, from being
     updated. What would stop `clu install-skill`, according to `plans`, is named
-    too: that command is only recommended when it would go ahead, and otherwise
-    `--dry-run`, which lists what is in the way and needs no project.
+    too: that command is only recommended when it would go ahead. Otherwise the
+    caller points to `--dry-run`, once for the whole line, which lists what is in
+    the way and needs no project. Not for a skill that only something further up
+    holds back: the line names that already.
     """
     skills = Path.home() / ".claude" / "skills"
     entries: list[str] = []
     above: list[str] = []
+    preview = False
     for plan in plans:
         held = [(f, why) for f, why in refused if f.skill in plan.unit]
         if not held:
@@ -2565,13 +2572,16 @@ def _left_alone(
             parts = obstacle.path.relative_to(skills).parts[len(plan.unit) == 1 :]
             name = "/".join(parts).removesuffix("SKILL.md").rstrip("/")
             details.append(f"{name} {obstacle.what}".strip())
+        blocked_here = bool(details)
         # One command installs them all, so it is named once.
         if missing := [f.skill for f, why in held if why == "missing"]:
             details.append(f"{' + '.join(missing)} missing")
-        advice = None if plan.problems else _install_advice(plan)
-        details.append(advice or "see `clu install-skill --dry-run`")
-        entries.append(f"{' + '.join(plan.unit)} ({', '.join(details)})")
-    return entries, list(dict.fromkeys(above))
+        if not plan.problems and (advice := _install_advice(plan)):
+            details.append(advice)
+        else:
+            preview = preview or blocked_here
+        entries.append(" + ".join(plan.unit) + (f" ({', '.join(details)})" if details else ""))
+    return entries, list(dict.fromkeys(above)), preview
 
 
 def _refresh_bundled_skills() -> None:
@@ -2602,9 +2612,10 @@ def _refresh_bundled_skills() -> None:
         result = skill_sync.repair()
         left_alone: list[str] = []
         above: list[str] = []
+        preview = False
         if result.refused:
             own = skill_sync.operators_own(skill_sync.scan())
-            left_alone, above = _left_alone(
+            left_alone, above, preview = _left_alone(
                 [(f, why) for f, why in result.refused if f.skill not in own],
                 skill_sync.plan_install(None, force=False),
             )
@@ -2625,6 +2636,8 @@ def _refresh_bundled_skills() -> None:
         parts.append("left alone: " + ", ".join(left_alone))
     if above:
         parts.append("in the way: " + ", ".join(above))
+    if preview:
+        parts.append("see `clu install-skill --dry-run`")
     if parts:
         print("skills: " + " · ".join(parts))
 
@@ -2730,8 +2743,8 @@ def cmd_install_skill(args) -> int:
     ready = [plan for plan in plans if not plan.problems]
     # Skipping is only a partial outcome while something else installs.
     # Exiting 0 when no part of the request was honored would report success
-    # for a no-op.
-    if not ready:
+    # for a no-op. A preview has done its work by listing the skips above.
+    if not ready and not args.dry_run:
         return _die(
             ExitCode.STATUS_TRANSITION,
             "nothing to install: every requested skill was skipped.",
@@ -3442,13 +3455,17 @@ def _print_skill_drift_health() -> None:
     mtime); this is formatting and policy only. Quiet when every installed
     skill matches; skills that aren't installed aren't drift.
 
-    A differing copy is reported one of two ways, never one indistinguishable
-    message: a file clu wrote that is just behind is updated by the next `clu
-    queue add`; one that matches no version clu ever shipped is named as a file
-    clu leaves alone, because replacing it would destroy somebody's work.
+    A differing copy is reported one of three ways, never one indistinguishable
+    message. A file clu wrote that is just behind is updated by the next `clu
+    queue add`. One that matches no version clu ever shipped is named as a file
+    clu leaves alone, because replacing it would destroy somebody's work. One
+    clu wrote that lies behind a link, such as a linked `~/.claude`, is not
+    updated by `clu queue add` either: it is listed as left alone, with the
+    install that is allowed there, and the link among what clu can't re-sync.
 
     A command is only recommended when `plan_install` says that it would go
-    ahead, and only next to everything of the operator's it would touch.
+    ahead and clu may write there, and only next to everything of the operator's
+    it would touch.
 
     Neither a difference nor a missing member is reported for the skills in
     `skill_sync.operators_own()`: clu is not the source of those, and the

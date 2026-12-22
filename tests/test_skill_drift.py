@@ -557,6 +557,19 @@ class SkillDriftHealthTest(GitProjectTestCase):
                     f"{self.home}/.claude/skills/{named}", "".join(self._section(out, header))
                 )
 
+    def test_a_dead_link_above_every_skill_is_reported_once(self):
+        claude = self.home / ".claude"
+        for link in (claude / "skills", claude):
+            with self.subTest(link.name):
+                shutil.rmtree(claude)
+                link.parent.mkdir(exist_ok=True)
+                link.symlink_to(self.home / "not-mounted")
+
+                self.assertEqual(
+                    self._section(self._doctor(), "can't compare or re-sync"),
+                    [f"  {', '.join(skill_sync.bundled_skills())} — {link} (linked to nothing)"],
+                )
+
     def test_every_link_in_the_way_is_named_once_and_no_file_behind_it(self):
         # `plan` leads to a folder beside it, which stops no install; the link
         # inside that folder does. So do both links in `auto-review`.
@@ -595,6 +608,21 @@ class SkillDriftHealthTest(GitProjectTestCase):
             f"{self.home}/.claude/skills/commit/scripts (linked to {outside.resolve()})",
             "\n".join(lines),
         )
+
+    @skipIf(IS_ROOT, "root enters and lists every folder")
+    def test_a_linked_folder_clu_can_enter_but_not_list_is_not_called_unreadable(self):
+        self._install_as_clu("plan", b"# plan, in one file\n")
+        self._install_as_clu("commit", self._bundled("commit"))
+        skills = self.home / ".claude" / "skills"
+        beside = skills / "commit-v2"
+        (skills / "commit").rename(beside)
+        (skills / "commit").symlink_to(beside)
+        beside.chmod(0o311)
+        self.addCleanup(beside.chmod, 0o755)
+
+        out = self._doctor()
+
+        self.assertIn(f"{skills}/commit (linked to {beside})", out)
 
     def test_the_one_file_plan_says_what_to_run(self):
         # What everybody has who installed clu while `/plan` was one file.
@@ -728,7 +756,7 @@ class SkillRepairCallSiteTest(GitProjectTestCase):
 
         self.assertEqual(target.read_bytes(), body)
         self.assertIn(
-            "left alone: audit-skill (not a version clu knows, see `clu install-skill --dry-run`)",
+            "left alone: audit-skill (not a version clu knows) · see `clu install-skill --dry-run`",
             out,
         )
 
@@ -743,8 +771,8 @@ class SkillRepairCallSiteTest(GitProjectTestCase):
         )
         self.assertEqual(
             line,
-            "skills: updated clu-reply · left alone: audit-skill (not a version clu knows, "
-            "see `clu install-skill --dry-run`)",
+            "skills: updated clu-reply · left alone: audit-skill (not a version clu knows) · "
+            "see `clu install-skill --dry-run`",
         )
 
     def test_queue_add_repairs_before_the_detached_tick(self):
@@ -828,7 +856,7 @@ class SkillRepairCallSiteTest(GitProjectTestCase):
 
         out = self._queue_add("next-plan")
 
-        self.assertIn("skills: left alone: brainstorm (edited locally, see", out)
+        self.assertIn("skills: left alone: brainstorm (edited locally) · see", out)
 
     def test_a_skill_of_the_same_name_that_clu_never_installed_is_not_reported(self):
         # `commit` is a likely name for a skill of one's own. Its owner may not
@@ -851,8 +879,8 @@ class SkillRepairCallSiteTest(GitProjectTestCase):
                     [ln for ln in out.splitlines() if ln.startswith("skills:")],
                     [
                         "skills: left alone: plan + commit + auto-review + tdd (commit not "
-                        "a version clu knows, auto-review + tdd missing, see "
-                        "`clu install-skill --dry-run`)"
+                        "a version clu knows, auto-review + tdd missing) · see "
+                        "`clu install-skill --dry-run`"
                     ],
                 )
 
@@ -862,8 +890,8 @@ class SkillRepairCallSiteTest(GitProjectTestCase):
         checkout = link_skill(self, "commit", None).parent.resolve()
 
         self.assertIn(
-            f"(commit linked to {checkout}, auto-review + tdd missing, "
-            "see `clu install-skill --dry-run`)",
+            f"(commit linked to {checkout}, auto-review + tdd missing) · "
+            "see `clu install-skill --dry-run`",
             self._queue_add("next-plan"),
         )
 
@@ -885,7 +913,7 @@ class SkillRepairCallSiteTest(GitProjectTestCase):
 
         self.assertIn(
             "skills: left alone: plan + commit + auto-review + tdd (commit linked to "
-            f"{(self.tmp_path / 'checkout' / 'commit').resolve()}, see",
+            f"{(self.tmp_path / 'checkout' / 'commit').resolve()}) · see",
             out,
         )
 
@@ -914,8 +942,8 @@ class SkillRepairCallSiteTest(GitProjectTestCase):
 
         self.assertIn(
             "skills: left alone: "
-            "clu-a (references/A.md edited locally, see `clu install-skill --dry-run`), "
-            "clu-b + clu-c (clu-b/references/B.md edited locally, see",
+            "clu-a (references/A.md edited locally), "
+            "clu-b + clu-c (clu-b/references/B.md edited locally) · see `clu install-skill --dry-run`\n",
             out,
         )
 
@@ -935,6 +963,35 @@ class SkillRepairCallSiteTest(GitProjectTestCase):
         above = f"in the way: {self.home}/.claude (linked to {real.resolve()})"
         self.assertTrue(left[0].endswith(f" · {above}"), left[0])
         self.assertEqual(left[0].count("linked to"), 1)
+
+    def test_what_is_in_every_skills_way_is_said_once_and_without_advice(self):
+        # `--dry-run` would only repeat it.
+        everything = ", ".join(" + ".join(unit) for unit in skill_sync.units())
+        self.skills.rmdir()
+        dead = self.skills.parent
+
+        def file_for_the_folder() -> None:
+            self.skills.write_bytes(b"mine\n")
+
+        def dead_link() -> None:
+            self.skills.unlink()
+            dead.rmdir()
+            dead.symlink_to(self.tmp_path / "not-mounted")
+
+        for n, (state, what) in enumerate(
+            (
+                (file_for_the_folder, f"{self.skills} (occupied by a file)"),
+                (dead_link, f"{dead} (linked to nothing)"),
+            )
+        ):
+            with self.subTest(state.__name__):
+                state()
+
+                out = self._queue_add(f"next-plan-{n}")
+
+                self.assertEqual(
+                    out.splitlines()[0], f"skills: left alone: {everything} · in the way: {what}"
+                )
 
     def test_the_link_that_holds_a_file_back_is_the_one_named(self):
         # `commit` leads to a folder beside it. Its SKILL.md is a link too, but
@@ -1052,6 +1109,13 @@ class SkillRepairCallSiteTest(GitProjectTestCase):
         def link_to_a_closed_folder() -> None:
             commit.symlink_to(closed)
 
+        beside = self.skills / "commit-v2"
+
+        def link_to_a_folder_that_can_be_listed_but_not_entered() -> None:
+            beside.mkdir()
+            beside.chmod(0o444)
+            commit.symlink_to(beside)
+
         rows = [
             (folder_for_a_file, "commit/SKILL.md", "occupied by a folder"),
             (file_for_a_folder, "commit", "occupied by a file"),
@@ -1069,6 +1133,11 @@ class SkillRepairCallSiteTest(GitProjectTestCase):
                     f"linked to {closed}/commit, {unreadable}",
                 ),
                 (link_to_a_closed_folder, "commit", f"linked to {closed}, {unreadable}"),
+                (
+                    link_to_a_folder_that_can_be_listed_but_not_entered,
+                    "commit",
+                    f"linked to {beside}, {unreadable}",
+                ),
             ]
         for n, (state, path, what) in enumerate(rows):
             if os.path.isdir(commit) and not os.path.islink(commit):
@@ -1092,6 +1161,52 @@ class SkillRepairCallSiteTest(GitProjectTestCase):
                     except OSError as exc:
                         self.fail(f"raised {exc!r}")
                     self.assertEqual(set(re.findall(described, said)), {what}, said)
+
+    @skipIf(IS_ROOT, "root writes into read-only folders")
+    def test_a_folder_clu_may_not_write_to_is_named_instead_of_an_install(self):
+        write_config(self.project)  # doctor refuses without .orchestrator.json
+        real = self.home / "dotfiles"
+
+        def edited() -> Path:
+            self._install("clu-phase", b"# my own\n")
+            return self.skills / "clu-phase"
+
+        def missing() -> Path:
+            self._install_recognized("plan", b"# plan, in one file\n")
+            return self.skills
+
+        def stale_behind_a_link() -> Path:
+            self._install_recognized("clu-phase", b"# an older copy\n")
+            (self.home / ".claude").rename(real)
+            (self.home / ".claude").symlink_to(real)
+            return self.skills / "clu-phase"
+
+        doctor = ("doctor", "--project", str(self.project))
+        preview = ("install-skill", "--dry-run")
+        for n, (state, *commands) in enumerate(
+            (
+                # `queue add` sends the operator to the preview for an edit.
+                (edited, doctor, preview),
+                (missing, doctor, ("queue", "add", "queued-1", "--project", str(self.project))),
+                (
+                    stale_behind_a_link,
+                    doctor,
+                    ("queue", "add", "queued-2", "--project", str(self.project)),
+                ),
+            )
+        ):
+            uninstall_all(self)
+            self._plan(f"queued-{n}")
+            folder = state()
+            folder.chmod(0o555)
+            self.addCleanup(lambda f=folder: f.exists() and f.chmod(0o755))
+            for argv in commands:
+                with self.subTest(state.__name__, command=argv[0]):
+                    said = self._said(*argv)
+
+                    self.assertIn(f"clu may not write to {folder}: check permissions", said)
+                    self.assertNotIn("`clu install-skill --only", said)
+            folder.chmod(0o755)
 
     def _said(self, *argv: str) -> str:
         """Everything the command prints, whatever its exit code."""
@@ -1163,6 +1278,11 @@ class SkillRepairCallSiteTest(GitProjectTestCase):
                 self.tmp_path / "checkout" / "my-commit.md"
             )
 
+        def edited_everywhere() -> None:
+            for name in skill_sync.bundled_skills():
+                self._install(name, MINE)
+                skill_sync.record_install(name, "0" * 64)
+
         project = ("--project", str(self.project))
         here = Path.cwd()
         self.addCleanup(os.chdir, here)
@@ -1180,6 +1300,7 @@ class SkillRepairCallSiteTest(GitProjectTestCase):
                 linked_commit_file,
                 linked_commit_file_and_edited_plan,
                 linked_commit_file_and_a_linked_skill_outside_the_set,
+                edited_everywhere,
             )
         ):
             for slug in (f"queued-{n}", f"started-{n}", f"queued-here-{n}", f"started-here-{n}"):
@@ -1206,10 +1327,11 @@ class SkillRepairCallSiteTest(GitProjectTestCase):
                             uninstall_all(self)
                             state()
                             if "--dry-run" in command:
+                                said = self._said(*command.split())
                                 self.assertRegex(
-                                    self._said(*command.split()),
-                                    r"skipped plan, .*(--force` would|is in the way)",
+                                    said, r"skipped plan, .*(--force` would|is in the way)"
                                 )
+                                self.assertNotIn("error:", said)
                                 continue
                             mine = [
                                 p for p in self.skills.rglob("*")
