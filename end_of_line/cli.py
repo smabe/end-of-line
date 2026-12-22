@@ -52,6 +52,7 @@ from . import (
     inbox,
     monitor,
     notify,
+    plan_sessions,
     plan_store,
     queue,
     quota,
@@ -72,6 +73,7 @@ from .config import (
     CONFIG_FILENAME,
     ORCHESTRATOR_DIR,
     ProjectConfig,
+    load_global_notify_spec,
     load_project_config,
     load_session_dirs,
 )
@@ -1399,6 +1401,20 @@ def main(argv: list[str] | None = None) -> int:
         "Known keys: " + ", ".join(top_registry.metric_keys()) + ".",
     )
 
+    p_sessions = sub.add_parser(
+        "sessions",
+        help="List the sessions of /plan plans across the registered projects "
+        "and `session_dirs`: running, waiting, idle, restarting or stopped, and "
+        "what to do about each. Read-only.",
+    )
+    p_sessions.add_argument(
+        "--notify",
+        action="store_true",
+        help="Print no list; send one message naming the unfinished plans that "
+        "have no running session, or none when there are none. For a check at "
+        "login (docs/operations.md).",
+    )
+
     p_serve = sub.add_parser(
         "serve",
         help="Self-host the `clu top` worker dashboard as a web page. "
@@ -1636,6 +1652,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_watch(args)
     if args.cmd == "top":
         return cmd_top(args)
+    if args.cmd == "sessions":
+        return cmd_sessions(args)
     if args.cmd == "serve":
         return cmd_serve(args)
     if args.cmd == "demo-worker":
@@ -4968,6 +4986,32 @@ def cmd_top(args) -> int:
         cols=getattr(args, "cols", None),
         session_dirs=load_session_dirs(),
     )
+
+
+def cmd_sessions(args) -> int:
+    """List the sessions of plans that plan-skill's `/plan` runs, or with
+    `--notify` report the unfinished ones without a running session. Exits
+    non-zero when anything could not be read or the message was not sent."""
+    try:
+        folders = [entry.project_root for entry in registry.entries(strict=True)]
+        folders += load_session_dirs(strict=True)
+        spec = load_global_notify_spec() if args.notify else None
+    # RuntimeError: a host database that refuses WAL. ValueError: ConfigError, and a
+    # config file that is not UTF-8.
+    except (*db.DEGRADABLE_ERRORS, RuntimeError, ValueError) as exc:
+        return _die(ExitCode.GENERIC, f"clu's host database or config could not be read: {exc}")
+    if not folders:
+        return _die(
+            ExitCode.GENERIC, "no registered project and no session_dirs, so no folder to look in"
+        )
+    try:
+        if spec is not None:
+            complete = plan_sessions.notify_lost(folders, spec)
+        else:
+            complete = plan_sessions.show(folders)
+    except plan_sessions.CannotTell as exc:
+        return _die(ExitCode.GENERIC, str(exc))
+    return ExitCode.OK if complete else ExitCode.GENERIC
 
 
 def cmd_serve(args) -> int:

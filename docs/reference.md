@@ -353,10 +353,14 @@ resolved path escaping `<project>/<plan_dir>/.orchestrator/`.
   `"HH:MM"` strings).
 - `load_project_config(project_root)` — parses
   `<project>/.orchestrator.json` or returns the all-defaults config.
-- `load_session_dirs(path=None)` — reads the machine-wide
+- `load_global_notify_spec()` — the machine-wide channels and quiet hours
+  as a `NotifySpec`, for a message about no single project
+  (`clu sessions --notify`). Settings it cannot read raise `ConfigError`.
+- `load_session_dirs(path=None, *, strict=False)` — reads the machine-wide
   `~/.config/clu/config.json`'s top-level `session_dirs` list → a deduped
   list of `expanduser`'d + resolved absolute dir strings. Fail-open to
-  `[]` (missing/malformed/non-list). The cwds whose non-clu Claude
+  `[]` (missing/malformed/non-list); with `strict` (`clu sessions`) only a
+  missing file or key does, and the rest raises `ConfigError`. The cwds whose non-clu Claude
   sessions `clu top`/`clu serve` surface without a registered plan;
   `cmd_top`/`cmd_serve` load it and thread it to `top.gather_rows`
   (unioned into the scan roots) and `webserver.resolve_session_transcript`
@@ -824,11 +828,19 @@ channels to fan out to.
   register here by appearing in the module-level dict; new transports
   add one line. `set_global_suppress(True)` short-circuits the entire
   dispatch path (the `--no-notify` global CLI flag).
-- `notify(spec, kind, body, *, now=None, plan_slug=None, project_root=None, inbox_writer=None)` —
+- `notify(spec, kind, body, *, now=None, plan_slug=None, project_root=None, inbox_writer=None, strict=False)` —
   gate + fan out + optionally drop an inbox event. Returns `True` if
   any enabled channel sent. The inbox write happens independently of
   the quiet-hours gate, and only when `plan_slug` + `project_root` are
-  both supplied. `inbox_writer` is injectable for tests.
+  both supplied. `inbox_writer` is injectable for tests. A backend may
+  swallow its own errors, so `True` ordinarily means only that a channel
+  was tried. With `strict` it means that one sent the message: the
+  backend's `send_or_raise` is used where it has one (Discord), and any
+  exception counts as not sent.
+- `why_not_sent(spec, kind, *, now=None)` — why `notify()` would try no
+  channel (suppressed, quiet hours, none configured, disabled, `kinds`), or
+  `None`. `notify()` uses it as its gate; a caller that retries uses it to
+  tell these from a failed send.
 - `in_quiet_window(spec, now)` — public quiet-hours predicate, used by
   the supervisor's SLA-deferral branch as well as `notify()` itself.
 - `is_quiet_hours(now, start, end)` — wrap-aware time-window check;
@@ -1018,8 +1030,10 @@ Stored in the `registry` table of the host database, `$XDG_CONFIG_HOME/clu/clu.d
 
 - `PlanEntry` — frozen dataclass: `project_root`, `plan_slug`,
   `registered_at`.
-- `entries(path=None)` — list every registered plan. `path` names the host
-  DATABASE, not a registry file — the same test seam the keyword always was.
+- `entries(path=None, *, strict=False)` — list every registered plan. `path`
+  names the host DATABASE, not a registry file — the same test seam the
+  keyword always was. An unreadable database reads as empty, or with `strict`
+  (`clu sessions`) raises.
 - `entries_for_project(project_root, path=None)` — the subset for one project.
 - `register(project_root, plan_slug, *, path=None)` — add a pair.
   Returns `False` if it was already present. Idempotent, and auto-invoked by
@@ -1723,6 +1737,38 @@ mutates, never writes.
   diagnostic tool.
 - `registry.load_entry_state` for the tolerant loader the projection
   hangs off.
+
+### `plan_sessions.py`
+
+`clu sessions` and `clu sessions --notify`: how the sessions of plans that
+plan-skill's `/plan` runs are doing. Those plans are not clu plans and never
+enter the registry.
+
+**Key types and functions**
+
+- `show(folders)` — prints the list; `False` when some repository could not
+  be read.
+- `notify_lost(folders, spec)` — one pass and at most one message
+  (`KIND_PLAN_WITHOUT_SESSION`), sent with `notify(..., strict=True)`. It
+  waits 60 seconds at most once for restarting plans and at most once after a
+  failed send, and looks again after each wait.
+- `CannotTell` — `claude agents` failed, or `claude` or `git` is missing.
+  `cmd_sessions` turns it into exit status 1.
+
+**Invariants and gotchas**
+
+- Two sources: the `plan-worktree.<slug>.*` keys in each repository's local
+  Git config, and `claude agents --json --all`. Never `~/.claude/jobs`.
+- The words, their order and the advice follow `status` in plan-skill's
+  `plan-worktree.sh`. Change them together.
+- What cannot be read is an error, never "no session".
+- Records are read before sessions, so a plan started in between is not
+  taken for one without a session.
+
+**See also**
+
+- `operations.md` § "Plan sessions — `clu sessions`" for the words and the
+  LaunchAgent.
 
 ### `dry_merge.py`
 

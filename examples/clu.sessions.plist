@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  LaunchAgent template for the check of plan sessions at login.
+
+  Runs `clu sessions --notify` once when you log in, and never again until the
+  next login: it sends one message if a restart left unfinished plans of
+  plan-skill's `/plan` without a running session. Do not add StartInterval,
+  StartCalendarInterval or KeepAlive. The check keeps no state, so each run
+  would name the same plans again.
+
+  Install (docs/operations.md, "Login check"):
+    sed "s|/Users/YOU|$HOME|g" examples/clu.sessions.plist \
+      > ~/Library/LaunchAgents/com.clu.sessions.plist
+    launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.clu.sessions.plist
+
+  launchd gives an agent a bare PATH and expands neither ~ nor $HOME, so PATH
+  names the folders of `claude` and `git` in full. When either is missing from
+  them, the check fails and sends nothing.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.clu.sessions</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/YOU/.local/bin/clu</string>
+        <string>sessions</string>
+        <string>--notify</string>
+    </array>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/Users/YOU/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>/tmp/clu-sessions.out</string>
+
+    <key>StandardErrorPath</key>
+    <string>/tmp/clu-sessions.err</string>
+</dict>
+</plist>

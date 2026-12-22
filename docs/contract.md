@@ -579,6 +579,7 @@ The outbound router (`notify.py`) classifies every send by kind. Quiet hours, wh
 | `KIND_QUOTA_PAUSED` | Quota death with a parseable reset; project pauses until reset, then auto-resumes | Gated |
 | `KIND_QUOTA_RESUMED` | Dispatch gate cleared the quota pause after the canary survived | Gated |
 | `KIND_QUOTA_STUCK` | Quota death whose reset didn't parse; no auto-resume horizon | **Bypass** |
+| `KIND_PLAN_WITHOUT_SESSION` | `clu sessions --notify` (not a tick) found unfinished `/plan` plans without a running session; one message for all of them, repeated at the next login while it stays true | Gated |
 
 Bypass set: `{KIND_HALTED, KIND_QUOTA_STUCK}` — two members since the queue's repair kinds were deleted along with the repair subsystem. These are unrecoverable-without-operator states; deferring them past quiet hours would let the chain sit silently broken until morning. `KIND_QUOTA_PAUSED`/`KIND_QUOTA_RESUMED` stay gated because the pause self-heals via auto-resume — there's nothing for the operator to do overnight, and a live `clu watch` surfaces the events regardless.
 

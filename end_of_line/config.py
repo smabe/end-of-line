@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import state as st
 from ._xdg_guard import assert_xdg_safe, clu_config_dir
+from .notify import parse_hhmm
 
 CONFIG_FILENAME = ".orchestrator.json"
 ORCHESTRATOR_DIR = ".orchestrator"
@@ -360,24 +361,31 @@ def _parse_quiet_hours(raw_value: object) -> tuple[str, str] | None:
     return None
 
 
-def _read_global_config(path: Path | None = None) -> dict:
+def _read_global_config(path: Path | None = None, *, strict: bool = False) -> dict:
     """Read the machine-wide `~/.config/clu/config.json` → its raw dict, the one
     fail-open read both global readers share. Optional + machine-wide: a missing
     file is silent (`{}`, the common case); bad JSON or a non-object top level is
     loud on stderr (so a typo isn't silently ignored) but never fatal.
     `assert_xdg_safe` (inside `global_config_path`) is deliberately NOT caught —
-    it must fail loud when a test forgets isolation."""
+    it must fail loud when a test forgets isolation. With `strict` only a missing
+    file reads as empty, and anything else that is wrong raises ConfigError."""
     p = path or global_config_path()
     try:
         text = p.read_text()
-    except OSError:
+    except OSError as exc:
+        if strict and not isinstance(exc, FileNotFoundError):
+            raise ConfigError(f"{p}: {exc}") from exc
         return {}
     try:
         raw = json.loads(text)
     except json.JSONDecodeError as exc:
+        if strict:
+            raise ConfigError(f"{p}: {exc}") from exc
         print(f"config: ignoring malformed global config ({p}): {exc}", file=sys.stderr)
         return {}
     if not isinstance(raw, dict):
+        if strict:
+            raise ConfigError(f"{p}: not a JSON object")
         print(f"config: ignoring non-object global config ({p})", file=sys.stderr)
         return {}
     return raw
@@ -397,7 +405,28 @@ def _load_global_notify() -> tuple[tuple[ChannelSpec, ...], tuple[str, str] | No
     return channels, quiet_hours
 
 
-def load_session_dirs(path: Path | None = None) -> list[str]:
+def load_global_notify_spec() -> NotifySpec:
+    """The machine-wide channels and quiet hours alone, for a message that is about
+    no single project. Settings that cannot be read raise ConfigError, because this
+    caller reports whether its message was sent."""
+    raw = _read_global_config(strict=True).get("notify", {})
+    try:
+        channels = tuple(_validate_channel(c) for c in raw.get("channels", []))
+    except (ConfigError, AttributeError, TypeError) as exc:
+        raise ConfigError(f"global notify config: {exc}") from exc
+    quiet_hours = _parse_quiet_hours(raw.get("quiet_hours"))
+    if raw.get("quiet_hours") is not None:
+        try:
+            if quiet_hours is None:
+                raise ConfigError("expected [start, end]")
+            for clock in quiet_hours:
+                parse_hhmm(clock)
+        except (ValueError, AttributeError) as exc:
+            raise ConfigError(f"global notify config: quiet_hours: {exc}") from exc
+    return NotifySpec(channels=channels, quiet_hours=quiet_hours)
+
+
+def load_session_dirs(path: Path | None = None, *, strict: bool = False) -> list[str]:
     """Machine-wide `session_dirs` from the global config — the project cwds
     whose Claude sessions `clu top` / `clu serve` should surface even without a
     registered plan. Each entry is `expanduser`'d + `resolve`'d to an absolute
@@ -406,9 +435,13 @@ def load_session_dirs(path: Path | None = None) -> list[str]:
     NON-ABSOLUTE entries (a stray `""` / relative path would otherwise bind to
     clu's cwd) are skipped; a non-list `session_dirs` is loud on stderr. Result
     is deduped, order preserved. Fail open to `[]` (shared read via
-    `_read_global_config`; the feature is inert until the operator opts in)."""
-    entries = _read_global_config(path).get("session_dirs", [])
+    `_read_global_config`; the feature is inert until the operator opts in).
+    With `strict` only a missing file or key reads as `[]`; whatever would be
+    skipped or ignored raises ConfigError instead."""
+    entries = _read_global_config(path, strict=strict).get("session_dirs", [])
     if not isinstance(entries, list):
+        if strict:
+            raise ConfigError("session_dirs: expected a list")
         if entries:  # present but wrong shape (e.g. a bare string) — don't ignore silently
             print("config: ignoring global session_dirs (expected a list)", file=sys.stderr)
         return []
@@ -416,15 +449,21 @@ def load_session_dirs(path: Path | None = None) -> list[str]:
     seen: set[str] = set()
     for e in entries:
         if not isinstance(e, str):
+            if strict:
+                raise ConfigError(f"session_dirs: {e!r} is not a folder")
             continue
         expanded = os.path.expanduser(e)
         # Reject non-absolute entries BEFORE resolve() — an empty/relative path
         # resolves against clu's cwd, silently watching the launch directory.
         if not os.path.isabs(expanded):
+            if strict:
+                raise ConfigError(f"session_dirs: {e!r} is not an absolute path")
             continue
         try:
             resolved = str(Path(expanded).resolve())
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            if strict:
+                raise ConfigError(f"session_dirs: {e!r}: {exc}") from exc
             continue
         if resolved not in seen:
             seen.add(resolved)

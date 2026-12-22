@@ -3,10 +3,10 @@
 Phase p11 adds `clu sessions`, which lists plan sessions across the operator's projects when asked, and an optional check that runs once at login and sends one message if a restart left plans without a session.
 
 ## Current state
-Current: not started
-Next: write the failing tests with a fake `claude`
+Current: complete, committed in end-of-line as "Add clu sessions and a check at login"
+Next: none
 Blockers: none
-Validation: none yet
+Validation: 2709 tests pass on Python 3.14 and 3.11; basedpyright, ruff and `plutil -lint` pass. Codex approved after two rounds. On the operator's Mac on 2026-12-22, with real sessions in the trial repository: `clu sessions` read `waiting`, `running` and `stopped` as they were; `--notify` sent one Discord message with the resume command; the installed LaunchAgent sent nothing while a session was open, sent one message when started by hand after it was stopped, and exited with 0. It stays installed, and `session_dirs` now covers the other repositories that hold plans. A real restart was not tried
 
 ## Locked decisions
 - No polling (operator, 2026-12-21: do not spend laptop CPU on waits and wakeups). Nothing runs on an interval, and no process stays running. The login check is a LaunchAgent with `RunAtLoad` and no `StartInterval`, `KeepAlive` or calendar time.
@@ -35,7 +35,7 @@ Validation: none yet
 ## Entry conditions
 - p6 done, so real records exist.
 - `com.clu.tick` is disabled on this machine, and enabling it also turns unattended dispatch back on. The login check has its own LaunchAgent.
-- Folders covered: registered project roots plus the existing `session_dirs` setting. That setting lists only end-of-line and HealthData today; add plan-skill, abe-skills and the operator's other active projects.
+- Folders covered: registered project roots plus the existing `session_dirs` setting. That setting lists only end-of-line and HealthData today; add plan-skill, abe-skills and the other repositories that hold plans.
 
 ## Work
 - Scope trace: DIRECT — tracking the automated sessions
@@ -53,6 +53,10 @@ Validation: none yet
 - Checked in audit with simulated records: after a restart the session list works from disk without starting a background service, interrupted sessions list as `failed`, and waiting ones stay `blocked` with no process. A real restart was not tested.
 - Folders added to `session_dirs` also appear in `clu top` and `clu serve`.
 - A LaunchAgent has a minimal PATH, so it sets one that finds `claude`, `git` and `clu`.
+- Where the word table and `plan-worktree.sh status` differed, the script won: a worktree whose folder is gone reads `failed`, and a plan that is being started or removed is not one that lost its session.
+- `clu sessions` fails when the host database or the global config cannot be read; other commands still read both as empty.
+- After each 60-second wait the plans are read again. When no channel would take the message, there is no wait.
+- Test-first order is unverified for four cases that passed at once (only the newest ended session counts, an old failed session beside a live one, a reused slug, several plans in one message), and some error cases first failed with an exception rather than an assertion.
 
 ## Failure modes to anticipate
 - The network is not up yet at login, so the message fails. The pass makes one more attempt after 60 seconds if nothing was sent, then logs the failure and exits.

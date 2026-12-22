@@ -95,7 +95,9 @@ below for how to confirm.
 ## Install both LaunchAgents
 
 clu needs two daemons: a long-lived inbound poller and a 30-second tick
-driver. Templates live under `examples/`.
+driver. Templates live under `examples/`. A third, optional agent belongs to
+neither: it checks plan-skill's sessions once at login (see "Login check"
+under "Plan sessions — `clu sessions`").
 
 ### Inbound poller — `com.clu.inbound`
 
@@ -234,6 +236,7 @@ launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.clu.tick.plist
 |---|---|
 | `/tmp/clu-inbound.out`, `/tmp/clu-inbound.err` | Inbound poller stdout/stderr |
 | `/tmp/clu-tick.out`, `/tmp/clu-tick.err` | Tick driver stdout/stderr |
+| `/tmp/clu-sessions.out`, `/tmp/clu-sessions.err` | Login check of plan sessions stdout/stderr |
 | `<project>/plans/.orchestrator/logs/<phase>.<token>.log` | Per-worker stderr |
 | `<project>/plans/.orchestrator/clu.db` | Every plan's state for that project (single source of truth) — read it with `clu state dump`, never with an editor |
 | `~/.config/clu/clu.db` | Host database: registry, monitor marker, inbox, notify sidecars |
@@ -347,6 +350,101 @@ clu then generates one uuid per dispatch, passes it to `--session-id`, and
 stamps it on the claim; `clu top` reads the transcript file directly. Omit the
 placeholder and clu stamps nothing — Claude Code picks its own id and `clu top`
 falls back to cwd-matching.
+
+## Plan sessions — `clu sessions`
+
+Plans that plan-skill's `/plan` runs are not clu plans: clu does not dispatch them
+and they are not in its registry. Each runs in a Claude Code session of its own, in
+its own worktree, and `clu sessions` lists those sessions across your projects:
+
+```
+$ clu sessions
+running  export-csv  (my-app)  sessions: 1
+waiting  dark-mode  (my-app)  sessions: 1
+  next: claude attach 3f2a91c0
+stopped  import-api  (server)  sessions: 0
+  next: cd /Users/you/projects/server && bash /Users/you/.claude/skills/plan/scripts/plan-worktree.sh resume import-api
+finished  old-idea  (server)  sessions: 0
+```
+
+| Word | Meaning |
+|---|---|
+| `running` | A session there is working |
+| `waiting` | A session there, or the last one, needs an answer from you |
+| `idle` | A session is there and does nothing. In Orca, or a session you opened by hand, that may be a question asked in plain text |
+| `restarting` | The last session crashed; Claude Code restarts it within about 30 seconds |
+| `stopped` | No session is there |
+| `failed` | The worktree's folder is gone, so no session can run there |
+| `finished`, `abandoned` | The plan's files are archived on the landing branch, whatever its sessions read. The worktree is still there |
+
+The words are those of plan-skill's own `plan-worktree.sh status`, plus the last
+two. `sessions` counts the live ones; several are normal, because a `claude --print`
+run inside the worktree is listed like a session. A plan whose worktree was removed
+is not listed.
+
+It looks in every registered project and every folder in `session_dirs` ("Watch
+extra session directories" below), so list each repository that holds plans there.
+clu only reports: it does not answer, restart or stop a session.
+
+What cannot be read is an error on stderr and exit status 1, never an empty list. If
+`claude agents` fails, or `claude` or `git` is not on `PATH`, there is no list at all.
+Nor is there one when clu's host database or `~/.config/clu/config.json` exists but
+cannot be read, or when an entry of `session_dirs` is not an absolute path, because a
+folder that is left out unnoticed could hold a plan; either file may be missing. If one repository cannot be read, the others are still listed.
+
+### Login check — `clu sessions --notify`
+
+Claude Code restarts a session that crashes, but a restart of the Mac ends them all
+and nothing else tells you. `clu sessions --notify` makes one pass and sends one
+message naming every unfinished plan that has no running session, with what to do
+about each. It sends nothing when there are none. A LaunchAgent runs it once per
+login; it has no interval, so nothing wakes the machine in between.
+
+The channels are those of `~/.config/clu/config.json` alone, because the message is
+about no single project; settings there that cannot be read are an error. Quiet hours,
+a channel's `kinds` filter and `enabled: false` apply: a message they hold back is
+reported at once as not sent, with the reason. The kind is `plan_without_session`.
+
+Install it from your clone:
+
+```bash
+sed "s|/Users/YOU|$HOME|g" examples/clu.sessions.plist \
+  > ~/Library/LaunchAgents/com.clu.sessions.plist
+plutil -lint ~/Library/LaunchAgents/com.clu.sessions.plist
+launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.clu.sessions.plist
+```
+
+The bootstrap also runs it once, at once. To run it again by hand and see the result:
+
+```bash
+launchctl kickstart gui/$UID/com.clu.sessions
+launchctl print gui/$UID/com.clu.sessions | grep -E 'state|last exit code'
+cat /tmp/clu-sessions.out /tmp/clu-sessions.err
+```
+
+`PATH` in the plist has to name the folders that hold `claude` and `git`; compare it
+with `which claude git`. Remove the check with:
+
+```bash
+launchctl bootout gui/$UID/com.clu.sessions
+rm ~/Library/LaunchAgents/com.clu.sessions.plist
+```
+
+- It waits at most twice, for 60 seconds each: when a plan reads `restarting`, and when
+  every channel failed to send. After each wait it looks again, so the message names
+  only plans that still have no session, and there may be none left to send. If the
+  second attempt fails too, the message goes to `/tmp/clu-sessions.err` and the exit
+  status is 1. It does not wait when no channel would take the message.
+- A plan that starts `restarting` only during a wait is not in the message, because it
+  may still come back. `/tmp/clu-sessions.out` says that it was left out.
+- An iMessage counts as sent once `osascript` was started; whether Messages took it
+  shows only in `~/.config/clu/imessage.log`.
+- It keeps no state, so a plan you leave alone is named again at the next login.
+- A session that stops for another reason while the Mac stays on is not reported. You
+  see it in `clu sessions`, in the bare `/plan` list, or at the next login.
+- For a plan that runs in Orca the message says only to open its workspace, because
+  Orca restores its own sessions and may not have started yet when the check runs. A
+  `resume` then could put two sessions on one plan.
 
 ## Serving the dashboard on the web — `clu serve`
 
@@ -1774,6 +1872,8 @@ same global file:
 - Same liveness as registered sessions: a session shows only while its transcript was
   written within the last 5 minutes, and clicking it streams its feed (incl. `agent`
   events when it spawns subagents / runs `/code-review`).
+- `clu sessions` looks for plans in these folders too. For it, any folder inside a
+  repository stands for the whole repository.
 - This widens *which cwds* are scanned, not *where transcripts live*: clu always reads
   `~/.claude/projects/`; `CLAUDE_CONFIG_DIR` / the `~/.config/claude/projects` location
   is not honored.
@@ -1795,7 +1895,8 @@ channel `kind`:
 
 The global file is **optional and fail-open**: if it's missing, empty, or malformed, it's
 ignored (a malformed file logs one line to stderr) — a typo in the shared config can never
-break a project's load. With no global file present, every project behaves exactly as
+break a project's load. (`clu sessions` is the exception; it reports the file as an
+error.) With no global file present, every project behaves exactly as
 before.
 
 To silence one noisy project while keeping the global setup, mask each kind with a
@@ -1850,7 +1951,7 @@ events, and only while it runs:
 
 ## Notification model
 
-Outbound — fired during supervisor ticks. Kinds:
+Outbound — fired during supervisor ticks, except where the table says otherwise. Kinds:
 
 | Kind | When | Quiet hours |
 |---|---|---|
@@ -1866,6 +1967,7 @@ Outbound — fired during supervisor ticks. Kinds:
 | `quota_paused` | Worker killed by a quota limit with a parseable reset; project pauses, then auto-resumes (see "Recovering from a quota pause") | Gated |
 | `quota_resumed` | Canary survived the reset; quota pause cleared | Gated |
 | `quota_stuck` | Quota death whose reset didn't parse; no auto-resume — needs `clu quota clear` | **Bypasses quiet hours** |
+| `plan_without_session` | `clu sessions --notify`, not a tick, found unfinished `/plan` plans without a running session. One message names them all | Gated |
 
 Quiet hours ship **unset**, so every kind above sends around the clock.
 Set `notify.quiet_hours` to `[start, end]` local time (wraps overnight)
@@ -2935,6 +3037,7 @@ and the next `phase_started` for the same phase starts fresh from zero.
 | `clu` | Fleet view across every registered plan |
 | `clu status --project P --plan S` | One plan's state, with `Reason:` line on paused/halted |
 | `clu list` | Plans registered on this host |
+| `clu sessions [--notify]` | How the sessions of plan-skill's `/plan` plans are doing, and what to do about each. `--notify` instead sends one message naming those without a running session (see "Plan sessions — `clu sessions`") |
 | `clu pause --project P --plan S [--reason ...]` | Stop dispatching new phases |
 | `clu resume --project P --plan S` | Un-pause |
 | `clu retry --project P --plan S [--phase X]` | Clear max-attempts on a halted phase |

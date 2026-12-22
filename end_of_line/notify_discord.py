@@ -62,14 +62,31 @@ class DiscordNotifier:
         blocker_id: str | None = None,
     ) -> str | None:
         try:
-            channel_id = self._ensure_dm_channel()
-            message_id = self._post_message(channel_id, body)
-            if blocker_id and message_id and self._state_root:
-                self._persist_metadata(plan_slug, blocker_id, channel_id, message_id)
-            return message_id
+            return self.send_or_raise(kind, body, plan_slug=plan_slug, blocker_id=blocker_id)
         except Exception as exc:
             print(f"discord: send failed ({kind}): {exc}", file=sys.stderr)
             return None
+
+    def send_or_raise(
+        self,
+        kind: str,
+        body: str,
+        *,
+        plan_slug: str,
+        blocker_id: str | None = None,
+    ) -> str:
+        """`send` for a caller that has to know whether the message arrived.
+
+        Raises on any failure, and also when Discord names no message, which is
+        how `_request` reports a second rate limit in a row.
+        """
+        channel_id = self._ensure_dm_channel()
+        message_id = self._post_message(channel_id, body)
+        if not message_id:
+            raise RuntimeError("Discord returned no message id, so the message was not posted")
+        if blocker_id and self._state_root:
+            self._persist_metadata(plan_slug, blocker_id, channel_id, message_id)
+        return message_id
 
     # ------------------------------------------------------------------
     # Internal helpers

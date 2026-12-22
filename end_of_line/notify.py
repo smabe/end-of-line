@@ -29,7 +29,7 @@ from .state_blocker import (
 )
 
 if TYPE_CHECKING:
-    from .config import NotifySpec
+    from .config import ChannelSpec, NotifySpec
 
 _NOTIFIER_REGISTRY: dict[str, type] = {
     "imessage": IMessageNotifier,
@@ -88,6 +88,10 @@ KIND_QUOTA_STUCK = "quota_stuck"
 # inbox entry, which reaches the operator on their next Claude turn.
 KIND_WORKER_DEAD_REPORTED = "phase_worker_dead_reported"
 
+# `clu sessions --notify` found unfinished /plan plans that have no running
+# session, as after a restart of the Mac. One message names them all.
+KIND_PLAN_WITHOUT_SESSION = "plan_without_session"
+
 QUIET_HOURS_BYPASS_KINDS: frozenset[str] = frozenset(
     {
         KIND_HALTED,
@@ -119,6 +123,32 @@ def is_quiet_hours(
     return t >= start or t < end
 
 
+def _takes(channel: ChannelSpec, kind: str) -> bool:
+    return channel.enabled and (channel.kinds is None or kind in channel.kinds)
+
+
+def why_not_sent(spec: NotifySpec, kind: str, *, now: _dt.datetime | None = None) -> str | None:
+    """Why `notify` would try no channel at all, or None when it would try one.
+
+    For a caller that waits and tries again: none of these reasons goes away by
+    waiting, unlike a send that failed.
+    """
+    if _GLOBAL_SUPPRESS:
+        return "notifications are suppressed, as by --no-notify"
+    # Quiet hours are user-facing wall-clock semantics — local time is the
+    # whole point. Don't switch this to UTC to match state.py.
+    now = now or _dt.datetime.now()
+    if in_quiet_window(spec, now) and kind not in QUIET_HOURS_BYPASS_KINDS:
+        return "it is quiet hours"
+    if not spec.channels:
+        return "no channel is configured"
+    if not any(channel.enabled for channel in spec.channels):
+        return "every channel is disabled"
+    if not any(_takes(channel, kind) for channel in spec.channels):
+        return f"no enabled channel has {kind} in its `kinds`"
+    return None
+
+
 def notify(
     spec: NotifySpec,
     kind: str,
@@ -128,6 +158,7 @@ def notify(
     plan_slug: str | None = None,
     project_root: str | None = None,
     inbox_writer: Callable[..., str] | None = None,
+    strict: bool = False,
 ) -> bool:
     """Send a notification if quiet hours / config permit. Returns True if sent.
 
@@ -138,6 +169,11 @@ def notify(
     inbox event so the next Claude turn sees the same signal — independent
     of quiet hours, since the inbox is for in-session pickup, not waking
     the operator.
+
+    A backend may swallow its own errors (`DiscordNotifier.send` does), so True
+    ordinarily means only that a channel was tried. With `strict`, for a caller
+    that tries again, it means that a channel sent the message: any error counts
+    as not sent.
     """
     if plan_slug is not None and project_root is not None:
         writer = inbox_writer
@@ -156,28 +192,25 @@ def notify(
         except db.DEGRADABLE_ERRORS as exc:
             # Never let a broken or contended inbox block the iMessage path.
             print(f"notify: inbox write failed ({kind}): {exc}", file=sys.stderr)
-    if _GLOBAL_SUPPRESS:
+    if why_not_sent(spec, kind, now=now) is not None:
         return False
-    # Quiet hours are user-facing wall-clock semantics — local time is the
-    # whole point. Don't switch this to UTC to match state.py.
-    now = now or _dt.datetime.now()
-    if in_quiet_window(spec, now) and kind not in QUIET_HOURS_BYPASS_KINDS:
-        return False
+    caught = (Exception,) if strict else (subprocess.SubprocessError, OSError)
     sent_any = False
     for ch in spec.channels:
         notifier_cls = _NOTIFIER_REGISTRY.get(ch.kind)
         if notifier_cls is None:
             print(f"notify: unknown channel kind '{ch.kind}' — skipping", file=sys.stderr)
             continue
-        if not ch.enabled:
-            continue
-        if ch.kinds is not None and kind not in ch.kinds:
+        if not _takes(ch, kind):
             continue
         try:
             notifier = notifier_cls.from_spec(ch)
-            notifier.send(kind, body, plan_slug=plan_slug or "", blocker_id=None)
+            # iMessage has no send_or_raise: its send cannot tell more than that
+            # it did not raise.
+            send = getattr(notifier, "send_or_raise", notifier.send) if strict else notifier.send
+            send(kind, body, plan_slug=plan_slug or "", blocker_id=None)
             sent_any = True
-        except (subprocess.SubprocessError, OSError) as exc:
+        except caught as exc:
             print(f"notify: send failed ({kind} via {ch.kind}): {exc}", file=sys.stderr)
     return sent_any
 

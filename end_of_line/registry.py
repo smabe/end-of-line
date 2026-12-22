@@ -34,13 +34,15 @@ class PlanEntry:
     registered_at: str
 
 
-def entries(path: Path | None = None) -> list[PlanEntry]:
+def entries(path: Path | None = None, *, strict: bool = False) -> list[PlanEntry]:
     """Every registered pair, in registration order.
 
     Tolerant by design, exactly as the missing-file case was: a host
     database that does not exist yet, is momentarily locked, or was written
     by a newer clu all read as an EMPTY registry rather than taking down a
-    caller that walks every plan on the host.
+    caller that walks every plan on the host. `strict` is for a caller whose
+    answer would be wrong without the unread plans: only a database that does
+    not exist yet reads as empty, and every other failure is raised.
     """
     try:
         with db.host_conn(path) as conn:
@@ -48,6 +50,8 @@ def entries(path: Path | None = None) -> list[PlanEntry]:
                 "SELECT project_root, plan_slug, registered_at FROM registry ORDER BY rowid"
             ).fetchall()
     except db.DEGRADABLE_ERRORS:
+        if strict:
+            raise
         return []
     return [PlanEntry(*row) for row in rows]
 
