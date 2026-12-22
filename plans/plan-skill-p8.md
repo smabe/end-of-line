@@ -3,7 +3,7 @@
 Phase p8 makes clu's install, upgrade, drift check and doctor work on an explicit list of files per skill, while the skills it ships today stay as they are.
 
 ## Current state
-Current: complete; commit pending. Codex review approved in round 2
+Current: committed as 16ba127; Codex review approved in round 2
 Validated at: 5df1e6bf54727b19061750ef75e92a72f76694be
 Next: write the failing upgrade test with a fixture skill
 Blockers: none

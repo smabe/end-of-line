@@ -38,12 +38,18 @@ the path that works without `--break-system-packages`.
 Once `clu` is on `$PATH`, install the bundled skills:
 
 ```bash
-clu install-skill                       # interactive — installs seven
-                                        # skills + prompts about CLAUDE.md
+clu install-skill                       # interactive — installs every bundled
+                                        # skill + prompts about CLAUDE.md
 clu install-skill --add-claude-md-note  # non-interactive, accept the note
 clu install-skill --no-claude-md-note   # non-interactive, skip the note
 clu install-skill --only clu-phase      # one skill only
 ```
+
+`/plan`, `/commit`, `/auto-review` and `/tdd` use each other's files, so they
+are installed and updated together, or not at all: one that clu may not write
+keeps the other three back. A clu from before they were a set installed `/plan`
+alone. That copy stays as it is until you run `clu install-skill`; `clu queue
+add`, `clu init` and `clu doctor` say so.
 
 Running it again updates the copies clu installed; that needs no `--force`.
 A skill with a file you edited, or that clu did not write, is skipped by name
@@ -1866,9 +1872,7 @@ parallel surface), and with no reader attached they accumulate unread.
 ### Setup
 
 ```bash
-$ clu install-skill              # one-time; installs /clu-phase + /plan
-                                 # + /clu-plan + /clu-reply + /brainstorm
-                                 # + /clu-monitor + /audit-skill
+$ clu install-skill              # one-time; installs every bundled skill
                                  # a skill dir symlinked outside
                                  # ~/.claude/skills is skipped (even with
                                  # --force) and named on stderr; the rest

@@ -3,6 +3,21 @@
     "28c332fbf0e015ad495722f504f8bada220c9bfb3e88ca3e991a295c8d15c20c",
     "f8edb0417e58dba805372d8106c3a0965adcd26143aad5625ab657e608bc5164"
   ],
+  "auto-review": [
+    "97b30f2347e0e460001d06b470128d8f97f1664751789f64fb3e02356db53461"
+  ],
+  "auto-review/references/review-contract.md": [
+    "ba9162a7def89748c8e369cb482b7eb5b5d5ad0ebf6d33a896f1d25897cfc25d"
+  ],
+  "auto-review/scripts/peer-review.sh": [
+    "956092e5401cc04969ae7e4bf16940c2f7e735e6d2d47aa5a81542803c3fc34c"
+  ],
+  "auto-review/scripts/phase-review.py": [
+    "a45c0847833747210ad0a00a8495c1164bba7f4077205a4924fbe3a9f67e8505"
+  ],
+  "auto-review/scripts/selftest.sh": [
+    "bb7b75afcc0a8d16900785de70bc019b79571b22f588c185f2261ca8809232a0"
+  ],
   "brainstorm": [
     "9d777ba38e861c61d8aa00bcf53e5bc76d5ff600bc4cc9b1773b10786ca050b8",
     "efc026f8dc22f727b4d742d4b43e3b6f4c56dad5b7cbfeaa99226bd270ec33ea",
@@ -25,6 +40,7 @@
     "d186cbb2454b4b00160fe89d13e3dd94300d1d26a894e2ab174006b0434b2f99"
   ],
   "clu-phase": [
+    "9e3001f3ea9394ea6b4194abb99314b62583887e75109c78ffde1c0ea97b3fa2",
     "c63210c6a986f923398243349ed574c830a9c01fffa56c7149f898d3a64ce6f2",
     "505d9f53ce0483b04598dd78e8f2399ba938761fd842057813680cc426f72669",
     "40420c9d6b76af3fee6ffda882bc488ac16889b90ed4caac99077efb47018967",
@@ -55,6 +71,7 @@
     "42ff1dc9cf448436f4232f6a799d89fd4bfc2e0885605131255eccaaf9182079"
   ],
   "clu-plan": [
+    "7eeba79a162737600825ee45cd73f2d2f0e814b0c5a1eb5933e47f46889ce7f4",
     "32ce325763b7fcfbe63e0a9bf8e1963b9ebc896bec9bf221a5912e0162aa6448",
     "fe5e9b147cb88bca90ef57af482197a3e73cc187d4e55a923659790568eda696",
     "169886afeaeb79fb37f588a650e28ab6d35b601f45a602ffc1d2cee1479884d3",
@@ -91,7 +108,17 @@
     "1a12178603ce6d9c50d9b92a957a0bd056a8c8c592fb25903feb344c47139a65",
     "35caa0ea9bb08a37b93c86801e8f667af8452cb159ddcb3895b2637328535226"
   ],
+  "commit": [
+    "fdce47f2ebc9df55ace88d0f81ff167964120e2248cc3914088238021ee9c203"
+  ],
+  "commit/scripts/land.sh": [
+    "b743f4d66f708b5bb9551bcd8ff0806576104f36263f87aed61b696df070f7bb"
+  ],
+  "commit/scripts/session-files.py": [
+    "cb991f6c9757c3562abf5894b2bfa5435f98d71fe4e2470f764799df90b2b191"
+  ],
   "plan": [
+    "6577f80081758c582dd098f2666166f3d99b76979a486d0f179aa424ac649314",
     "955cf05f7547095964bc5e137d99718f12cb5be5cf3e4b4929777357fba65a3e",
     "8c4693e8e7efc0eb122c8992c7a4ce4119003a7d827c0ff7c7ef3b323bd40d49",
     "4a7d3c57e4541aba22b7d886217d863b4da177935cdc5d1fb391387f6a34952e",
@@ -103,5 +130,47 @@
     "b2ffa91c78411bd2c6c7d9942bc06ca1d8e79da1f7f725285dd17d224e54f933",
     "3e9ada4e7434aeb5ad199ef7b1f47a17f1ddf68f53781e48efe515f98c630e6b",
     "8191bb29a260e85c63bb07c37478b3845d98c06ad65a02eaecd2dcad6e9090f9"
+  ],
+  "plan/references/CHECKPOINTS.md": [
+    "47e301dd29eaab4bb21a690fd0dc0ecc06e82f9fac6ed65adda237b53e48a96d"
+  ],
+  "plan/references/CREATE.md": [
+    "5697e3f0f6fa183b4d509bac204b78f83efba171a23dff9edd73c4702c5b85be"
+  ],
+  "plan/references/EXECUTION.md": [
+    "e48c72c70f77d346f01c545c7fb7c38cfbf315734b25e1a852c8a734e866898b"
+  ],
+  "plan/references/EXECUTION_BRIEF.md": [
+    "8d254e9d9ae838f666378bb2d23c39d710faa9fe074c308caaba72f82a41d944"
+  ],
+  "plan/references/HISTORICAL_REVIEWER.md": [
+    "ae3eb29400d2084428c42ba66c9293f9ff15713c85f9582eaa11cb0c7de19bbd"
+  ],
+  "plan/references/PLAN_TEMPLATES.md": [
+    "279203c3ba73d9e9061a8afaba69c0dc8721a8e855e388bfae28e8829da5a292"
+  ],
+  "plan/references/RESEARCH_AND_AUDIT.md": [
+    "f94ee5bbc7a4243721b0b303dafa1ceadf680754adebc361aff7688d6a24d2b1"
+  ],
+  "plan/scripts/plan-check.sh": [
+    "f04502a45c4ff0ad7648535bb65ef9862a6cedc7bd9f4512e2d5142939166a4d"
+  ],
+  "plan/scripts/plan-worktree.sh": [
+    "ea9e9f50603fbf168a48a7b3178bccfc4dbfb838982887b49a5d8b8773ef70d9"
+  ],
+  "plan/scripts/transcript-order.py": [
+    "a6a5782aa05e5252a78b5f375b02facda1882f949eaf17430fd9c52c212ad78a"
+  ],
+  "tdd": [
+    "6950b5c1c024086761ac1c164eaf84c026b3db29d1ff126b6cc1037be7d40b5d"
+  ],
+  "tdd/NOTICE.md": [
+    "68c94e91e089d1114a007336fd0c65ab31d483f1629fa9c3e36f01403298dd9f"
+  ],
+  "tdd/mocking.md": [
+    "fc4f47ed155f43324a8335a7589fdb5f94bd3ddb36dba7ec718a4835f371683c"
+  ],
+  "tdd/tests.md": [
+    "9136eccd4c0a11a1e46a3e74595a40f6d4777ebdb34cb423dc3fdaac2425429f"
   ]
 }

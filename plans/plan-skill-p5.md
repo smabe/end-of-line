@@ -3,18 +3,18 @@
 Phase p5 lets `plan-worktree.sh` create the worktree, start the execution session with `claude --bg`, report how any plan's session is doing, start a stopped one again, and clean up, on a machine without Orca.
 
 ## Current state
-Current: in progress, dispatched 2026-12-21
-Validated at: plan-skill aef4d8f
-Next: write the failing tests with a fake `claude`. Audit note: a new session first reads `idle` for about 0.2 s, before its first `busy`
-Blockers: the operator runs `claude` once in `~/projects/plan-skill` and accepts the trust prompt, for the real-session check only
-Validation: planning and audit probes listed under Decisions & findings
+Current: complete, plan-skill 0e20957 on `dev` (2026-12-21)
+Validated at: plan-skill 0e20957
+Next: none
+Blockers: none
+Validation: `./run-tests.sh` 11 suites, 0 failed (`test_plan_worktree.sh` 915 assertions); the real-session check below was repeated on 0e20957
 
 ## Locked decisions
 - Launcher (operator, 2026-12-21: Orca is opt-in): `plan-worktree.launcher` is `claude` (default, `claude --bg`), `orca` or `print`. The helper never looks for Orca unless it is set to `orca` or a plan's own record names Orca. A value set in the repo wins over the global one. The commands shown for `printed` also write `.launcher`, because a record without it means Orca. When the chosen launcher cannot be used, the outcome is `printed`, as today, naming the reason; it does not switch to another launcher by itself.
 - No idle waiting (operator, 2026-12-21: do not spend laptop CPU on waits and wakeups). Nothing here runs in the background to watch a session. The only waits are single and bounded, at launch, at resume and at cleanup, and they check every 3 seconds or less often. One `claude agents --json --all` call takes about 0.05 s.
 - The existing outcome words and exit codes keep their meaning for both launchers, because CREATE.md and EXECUTION.md act on them.
 - Record, in the repository's shared Git config, consumed by p11: `plan-worktree.<slug>.path`, `.branch` and `.launcher`, all written before launch; a failed write stops the launch. A record without `.launcher` means Orca. No session id is stored: it exists only after launch, so storing it could fail and leave a running session nobody can find.
-- A plan's sessions are the rows of `claude agents --json --all` whose `cwd` is the recorded path, background or interactive. Orca's sessions are listed as interactive, so both launchers are tracked the same way.
+- A plan's sessions are the rows of `claude agents --json --all` whose `cwd` is the recorded path or a folder below it, background or interactive. Orca's sessions are listed as interactive, so both launchers are tracked the same way.
 - State words, used by `status`, `resume` and p11. A row is live when it has a process and its `state` is not `failed`. Live rows decide; only when there are none does the most recent row count. First match wins:
 
 | Rows for the path | Word |
@@ -57,6 +57,19 @@ Observed on 2.1.354 on 2026-12-21:
 - A session can schedule its own cleanup: a process it started, detached into its own process session and working from `/`, outlived `claude stop` of that session, then removed the worktree and the session entry. Order: stop the session, wait for its process to go, check again that the worktree is clean, `git worktree remove`, delete merged branches, clear the record, `claude rm`.
 - `claude rm` leaves a user-made worktree alone. Never use `claude purge` on a worktree: its dry run listed the main repository's trust entry for deletion.
 Documented, not observed: after a reboot nothing restarts, and a finished session unattended for about an hour can have its process stopped.
+
+
+Review, 2026-12-21 (Claude fallback). What rounds 1 to 4 changed:
+- The record gains two keys. `.setup` is `unfinished` until `plan-worktree.setup` has finished; `resume`, and the printed commands, then run it again first. `.starting` holds the process of a create or resume from the record until its launch is judged; while that process exists, `resume`, `remove` and the cleanup do nothing. p11 may ignore both, but a plan with a live `.starting` reads `stopped` although a session is on its way.
+- A `claude` opened in a folder below the worktree counts as a session of the plan, because a removal would take that folder from under it.
+- `create` never removes a worktree it did not make. A failing post-checkout hook leaves nothing without a record.
+- `resume` refuses a worktree that lacks the plan. `remove` refuses an initialized submodule, and a terminal session beside the background one.
+- The cleanup goes on to the branch and the record when Git leaves files behind.
+- Round 4 found no loss of work and five things that mislead or strand the user. All are repaired: a printed create line pasted late or twice changes nothing; `resume` of a hand-started plan warns that the setup may still run; a session opened during the setup stops the launch; a plan that Orca started and the user continues by hand is recorded as hand-started; a worktree with a submodule gets the full removal commands. The operator then allowed one short extra round over these repairs (two reviewers). It found one that lost work: the printed removal of a worktree with a submodule used `--force` and so deleted files changed since the check. That line now checks first, tried with a real submodule in zsh and bash. It also found that `resume` missed an Orca removal or a late one; a removal is now marked in the record (`plan-worktree.<slug>.removing`), and one that wakes up after a resume stops. The repairs of the extra round are tested, not reviewed.
+Order: each new test failed first on its own assertion against the code before its repair, except these, which were checked by a one-fault change of the finished code: the row for an unreadable session list in `remove`, a process that may not be signalled, a commit made after `remove` had printed its commands, the claim of `resume` and of a launch whose session is not listed yet, an archived plan at `resume`, the setup that a restored folder still needs, and which session a launch is judged by.
+Not repaired: the check for changes and unlanded commits is written in both `remove` and the cleanup; a helper killed alone leaves its setup command running; a `create` killed while Git makes the worktree leaves it without a record; the setup check in the printed create line is longer than it has to be; a printed removal line pasted after the plan was created again at the same path removes that new worktree if it is clean.
+
+Checked with real sessions, 2026-12-21, Claude Code on macOS, haiku, launcher `claude`, in plan-skill with a throwaway branch as `landing.branch` instead of `dev`: `create` said `launched` after 19 s; `status` said `running`; `resume` refused; after `claude stop` it said `stopped`; `resume` started a new session; `remove` ended it and cleared the worktree, branch, record, log and session entries. An unknown command gave `undelivered`. Branch and settings were removed afterwards. Create, stop, resume and remove were repeated with the script as repaired after round 4.
 
 ## Failure modes to anticipate
 - Two sessions on one plan. `create` refuses when a record exists; `resume` refuses while any row is live.

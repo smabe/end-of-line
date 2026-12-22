@@ -10,7 +10,7 @@ policies over those facts; the callers in `cli` do all the formatting.
 
 Three properties of a file are separate on purpose:
 
-* **placement** is what is actually on disk. It is decided with `is_symlink()`
+* **placement** is what is actually on disk. Whether it is a link is decided
   BEFORE the read, because a read follows the link and reports a dangling
   symlink as "nothing installed". A read that raises is `unreadable`, never
   silently treated as in sync.
@@ -32,6 +32,11 @@ Three properties of a file are separate on purpose:
 
 The same two sources name the files clu shipped once and no longer does, which
 is how an upgrade finds what to delete.
+
+Links are looked at with `os.path` and never with `Path.resolve()`,
+`is_symlink()` or `exists()`: on Python 3.11 those raise for a link that leads
+round in a circle, or for a folder clu may not enter, and either can be what an
+operator has in a skill's place.
 """
 
 from __future__ import annotations
@@ -53,7 +58,8 @@ from . import db
 #   file       — a regular file; a parent folder may still be a symlink
 #   link       — the file itself is a symlink that resolves
 #   absent     — nothing there
-#   broken     — a symlink whose destination does not exist
+#   broken     — a symlink whose destination does not exist, in the file's own
+#                place or in that of the skill's folder
 #   unreadable — something is there, but its bytes could not be read
 Placement = Literal["file", "link", "absent", "broken", "unreadable"]
 
@@ -85,6 +91,14 @@ MANIFEST_FILENAME = "skills_manifest.json"
 # working tree and its folders hold files that were never meant to ship.
 FILE_LIST_FILENAME = "skills_files.json"
 
+# Skills clu bundles but is not the source of. An operator may link their own
+# copy in (a checkout of plan-skill, say), and that copy differs from the bundle
+# as soon as either moves on, which is no fault and not clu's to fix. This
+# decides only what is worth REPORTING, never what may be written. A name
+# missing here makes `clu queue add` and `clu doctor` complain about such a link
+# on every run.
+VENDORED_SKILLS = frozenset({"auto-review", "brainstorm", "commit", "plan", "tdd"})
+
 # clu's own record of what it last wrote lives in the `skills` table of the
 # host database. It never goes inside a SKILL.md: a per-install stamp in the
 # file would make the installed copy differ from the bundled one by
@@ -99,7 +113,9 @@ class FileStatus:
     install record and the manifest call this file; see `file_key`. `mode` is
     the permission bits the file ships with, not the installed file's.
     `dropped` marks a file clu shipped once and no longer does; it is only
-    reported while something is still installed at its path.
+    reported while something is still installed at its path. `recorded` is
+    whether clu's install record has the file. If it has, `foreign` bytes are an
+    edit of clu's copy; if not, they may also be a file clu never wrote.
     """
 
     key: str
@@ -113,6 +129,7 @@ class FileStatus:
     provenance: Provenance
     executable: bool
     dropped: bool
+    recorded: bool
 
     @property
     def current(self) -> bool:
@@ -214,13 +231,15 @@ def is_writable_target(target: Path) -> bool:
     """False when the leaf or ANY parent component is a symlink.
 
     `Path.resolve()` is deliberately not used: it collapses the very
-    distinction being tested. Each component is checked with `is_symlink()`,
-    which is false for a component that does not exist yet — an install into a
-    path clu will create is safe.
+    distinction being tested. A component that does not exist yet is no link —
+    an install into a path clu will create is safe.
     """
-    if target.is_symlink():
-        return False
-    return not any(parent.is_symlink() for parent in target.parents)
+    return not _links(target)
+
+
+def _links(target: Path) -> list[Path]:
+    """The components of this path that are links, the innermost first."""
+    return [p for p in (target, *target.parents) if os.path.islink(p)]
 
 
 def digest(data: bytes) -> str:
@@ -337,9 +356,10 @@ def _record_installs(pairs: Iterable[tuple[str, str]], removed: Iterable[str] = 
             cur.executemany("DELETE FROM skills WHERE name = ?", gone)
 
 
-def _known_digests() -> tuple[dict[str, set[str]], set[str]]:
-    """Every fingerprint clu can vouch for, by case-folded `file_key`, and the
-    keys themselves as clu spelled them.
+def _known_digests() -> tuple[dict[str, set[str]], set[str], set[str]]:
+    """Every fingerprint clu can vouch for, by case-folded `file_key`; the keys
+    themselves as clu spelled them; and the case-folded keys in the install
+    record.
 
     The UNION of the install record and the manifest, never one alone: a user
     running two clu versions against one home gets a record from the newer and
@@ -356,18 +376,17 @@ def _known_digests() -> tuple[dict[str, set[str]], set[str]]:
         known.setdefault(key.casefold(), set()).update(hashes)
     for key, recorded in record.items():
         known.setdefault(key.casefold(), set()).add(recorded)
-    return known, {*manifest, *record}
+    return known, {*manifest, *record}, {key.casefold() for key in record}
 
 
 def _classify(target: Path, bundled: bytes | None) -> tuple[Placement, Content, bytes | None]:
     """Placement, content and the installed bytes for one target.
 
-    `is_symlink()` before the read. The bytes come back so the caller can
+    The link test comes before the read. The bytes come back so the caller can
     fingerprint them without a second read — a re-read would also let the file
     change between the comparison and the hash.
     """
-    link = target.is_symlink()
-    if link and not target.exists():
+    if _dangles(target):
         return "broken", "unknown", None
     try:
         installed = target.read_bytes()
@@ -379,7 +398,8 @@ def _classify(target: Path, bundled: bytes | None) -> tuple[Placement, Content, 
         # caller the path is free to write.
         return "unreadable", "unknown", None
     same = installed == bundled
-    return ("link" if link else "file"), ("in_sync" if same else "differs"), installed
+    placement: Placement = "link" if os.path.islink(target) else "file"
+    return placement, ("in_sync" if same else "differs"), installed
 
 
 def scan(names: Iterable[str] | None = None) -> list[SkillStatus]:
@@ -397,7 +417,7 @@ def scan(names: Iterable[str] | None = None) -> list[SkillStatus]:
         unknown = [n for n in names if n not in bundled_skills()]
         if unknown:
             raise ValueError(f"not bundled clu skills: {', '.join(sorted(unknown))}")
-    known, keys = _known_digests()  # read once per scan, not once per file
+    known, keys, recorded = _known_digests()  # read once per scan, not once per file
     listed = load_file_list()
 
     def status(name: str, path: str) -> FileStatus:
@@ -407,6 +427,9 @@ def scan(names: Iterable[str] | None = None) -> list[SkillStatus]:
         placement, content, installed = _classify(
             target, None if dropped else bundled_bytes(name, path)
         )
+        if _dangles(installed_path(name).parent):
+            # Nothing there to read, but not free to write either.
+            placement = "absent" if dropped else "broken"
         provenance: Provenance = "absent"
         if installed is not None:
             shipped = digest(installed) in known.get(key.casefold(), ())
@@ -423,6 +446,7 @@ def scan(names: Iterable[str] | None = None) -> list[SkillStatus]:
             provenance=provenance,
             executable=installed is not None and bool(target.stat().st_mode & 0o100),
             dropped=dropped,
+            recorded=key.casefold() in recorded,
         )
 
     out: list[SkillStatus] = []
@@ -449,9 +473,8 @@ def scan(names: Iterable[str] | None = None) -> list[SkillStatus]:
 class RepairResult:
     """What `repair()` wrote, and what it declined to touch.
 
-    `updated` holds skill names. `refused` is `(file_key, reason)`, the files
-    that kept their skill, and its group, from being updated; the reason is
-    one of:
+    `updated` holds skill names. `refused` is `(file, reason)`, the files that
+    kept their skill, and its group, from being updated; the reason is one of:
 
     * `foreign` — the bytes match no version clu ever shipped, so somebody
       edited them. Reported rather than silently skipped: overwriting is the
@@ -461,11 +484,12 @@ class RepairResult:
       one, and will not "warn and write anyway" either.
     * `unreadable` — the installed bytes could not be read, so there is
       nothing to compare and nothing to attribute.
-    * `missing` — a member of an installed group is not installed.
+    * `missing` — a member of an installed group is not installed; the file is
+      its SKILL.md.
     """
 
     updated: list[str]
-    refused: list[tuple[str, str]]
+    refused: list[tuple[FileStatus, str]]
 
 
 def file_problem(f: FileStatus) -> str | None:
@@ -491,26 +515,46 @@ def stale_files(members: Iterable[SkillStatus]) -> list[FileStatus]:
     return [] if all(f.dropped and file_problem(f) for f in stale) else stale
 
 
-def repair_problems(members: Sequence[SkillStatus]) -> list[tuple[str, str]]:
-    """Why repair leaves this whole unit alone, as `(file_key, reason)`.
+def repair_problems(members: Sequence[SkillStatus]) -> list[tuple[FileStatus, str]]:
+    """Why repair leaves this whole unit alone, as `(file, reason)`.
 
     Empty when repair may go ahead or has nothing to do. `members` is one of
     `units()`, scanned.
     """
-    problems: dict[str, str] = {}
-    for f in stale_files(members):
-        if is_writable_target(installed_path(f.skill).parent):
-            if reason := file_problem(f):
-                problems[f.key] = reason
-        else:
-            # The skill's folder is the link, or something above it is: one
-            # finding about the skill, not the same one for each of its files.
-            problems[f.skill] = "symlink"
+    problems = [(f, reason) for f in stale_files(members) if (reason := file_problem(f))]
     # Only when clu installed one of them: a skill of the operator's own that
     # shares a member's name does not mean they ever wanted the group.
     if any(s.provenance == "recognized" or s.content == "in_sync" for s in members):
-        problems |= {s.name: "missing" for s in members if s.placement == "absent"}
-    return list(problems.items())
+        problems += [(s.skill_md, "missing") for s in members if s.placement == "absent"]
+    return problems
+
+
+def operators_own(scanned: Iterable[SkillStatus]) -> set[str]:
+    """The skills whose state is the operator's business, so not worth a
+    message: vendored ones they linked in from somewhere else, and ones of the
+    same name that clu never wrote, such as a `commit` of their own.
+
+    Decided for a whole unit, the members that are not installed included, and
+    never for a unit of which nothing is. Beside members clu installed, such a skill is what
+    keeps those from being updated, and that has to be said. Only a link in the
+    skill's own place counts: one further up, such as a linked `~/.claude`, says
+    nothing about whose skill lies behind it. Without an install record an edited
+    copy of clu's looks like one of their own, and then goes unreported.
+    """
+    installed = {s.name: s for s in scanned if s.placement != "absent"}
+    theirs = {
+        s.name
+        for s in installed.values()
+        if os.path.islink(s.target)
+        or os.path.islink(s.target.parent)
+        or (s.provenance == "foreign" and not any(f.recorded for f in s.files))
+    }
+    return {
+        name
+        for unit in units()
+        if (present := installed.keys() & set(unit)) and present <= theirs & VENDORED_SKILLS
+        for name in unit
+    }
 
 
 def repair(names: Iterable[str] | None = None) -> RepairResult:
@@ -532,7 +576,7 @@ def repair(names: Iterable[str] | None = None) -> RepairResult:
     """
     receipt = Receipt()
     updated: list[str] = []
-    refused: list[tuple[str, str]] = []
+    refused: list[tuple[FileStatus, str]] = []
     try:
         chosen = units(names)
         by_name = {s.name: s for s in scan([name for unit in chosen for name in unit])}
@@ -544,13 +588,17 @@ def repair(names: Iterable[str] | None = None) -> RepairResult:
                 continue
             stale = stale_files(members)
             if unsafe := _apply(stale, receipt, lambda f: is_writable_target(f.target)):
-                refused.append((unsafe.key, "symlink"))
+                refused.append((unsafe, "symlink"))
                 continue
             changed = {f.skill for f in stale}
             updated += [name for name in unit if name in changed]
     finally:
         receipt.save()
     return RepairResult(updated=updated, refused=refused)
+
+
+# The reasons in an `InstallPlan` that `--force` overrides.
+FORCE_OVERRIDES = frozenset({"foreign", "unreadable"})
 
 
 @dataclass(frozen=True)
@@ -560,21 +608,36 @@ class InstallPlan:
     With any `problems` the unit is left alone. A reason is one of:
 
     * `symlink` — a linked folder would carry the write somewhere else, such
-      as a checkout the operator did not name.
-    * `blocked` — something that is not a file is in the file's place, or in
-      its folder's place.
+      as a checkout the operator did not name, or another skill.
+    * `blocked` — a folder is in the file's place, a file is in its folder's
+      place, or clu may not enter that folder.
     * `foreign` — somebody else wrote or edited it.
     * `unreadable` — it could not be read, so nobody can say whose it is.
 
-    `--force` overrides the last two only. For a dropped file it does so by
+    `--force` overrides the last two only; it would not get a file into a folder
+    that is closed or not there. For a dropped file it does so by
     keeping the file: clu never deletes one it does not recognize, and `kept`
-    names each one that stays behind.
+    has each one that stays behind, with the reason.
     """
 
     unit: tuple[str, ...]
     files: tuple[FileStatus, ...]
     problems: tuple[tuple[FileStatus, str], ...]
-    kept: tuple[FileStatus, ...]
+    kept: tuple[tuple[FileStatus, str], ...]
+
+    @property
+    def force_helps(self) -> bool:
+        """Whether `--force` gets past every problem. While it does not, it is
+        no advice to give: it would change nothing."""
+        return all(f.dropped or why in FORCE_OVERRIDES for f, why in self.problems)
+
+    @property
+    def replaced(self) -> list[tuple[FileStatus, str]]:
+        """The links in a file's own place, which the install puts a file over.
+        What they lead to is not touched, so they are no problem, but a message
+        that recommends the install has to name them."""
+        links = [f for f in self.files if f.placement in ("link", "broken")]
+        return [(f, "symlink") for f in links if not f.dropped]
 
 
 def plan_install(names: Iterable[str] | None, *, force: bool) -> list[InstallPlan]:
@@ -589,33 +652,32 @@ def plan_install(names: Iterable[str] | None, *, force: bool) -> list[InstallPla
     for unit in chosen:
         every = [f for name in unit for f in by_name[name].files]
         files_ = [f for f in every if not f.dropped]
-        problems = [(f, reason) for f in files_ if (reason := _install_problem(f, force))]
+        problems = [
+            (f, reason)
+            for f in files_
+            if (reason := _install_problem(f)) and not (force and reason in FORCE_OVERRIDES)
+        ]
         # As in `repair`: a leftover holds an upgrade back, not a reinstall of
         # what is already there.
         upgrade = not all(f.current for f in files_)
-        kept: list[FileStatus] = []
+        kept: list[tuple[FileStatus, str]] = []
         for f in (f for f in every if f.dropped):
             reason = _leftover_problem(f)
             if reason is None:
                 files_.append(f)
-            elif force or not upgrade:
-                kept.append(f)
             else:
-                problems.append((f, reason))
+                (kept if force or not upgrade else problems).append((f, reason))
         plans.append(InstallPlan(unit, tuple(files_), tuple(problems), tuple(kept)))
     return plans
 
 
-def _install_problem(f: FileStatus, force: bool) -> str | None:
+def _install_problem(f: FileStatus) -> str | None:
     if not _lands_in_place(f):
         return "symlink"
-    # `os.path`, because `Path.is_file()` raises on a folder clu may not enter.
-    if f.placement == "unreadable" and not os.path.isfile(f.target):
-        return "blocked"
-    if force:
-        return None
     if f.placement == "unreadable":
-        return "unreadable"
+        # A link counts as a file: it can be replaced whatever it leads to.
+        there = os.path.lexists(f.target) and not os.path.isdir(f.target)
+        return "unreadable" if there else "blocked"
     # A link in the file's own place is replaced, never written through, so
     # neither it nor what it points at is lost.
     if f.placement == "file" and f.provenance == "foreign" and f.content == "differs":
@@ -625,10 +687,10 @@ def _install_problem(f: FileStatus, force: bool) -> str | None:
 
 def _leftover_problem(f: FileStatus) -> str | None:
     """Why clu may not delete this dropped file, or None when it may."""
-    if f.placement in ("link", "broken") or not _lands_in_place(f):
-        return "symlink"
     if f.placement == "unreadable":
         return "unreadable"
+    if f.placement in ("link", "broken") or not _lands_in_place(f):
+        return "symlink"
     return None if f.provenance == "recognized" else "foreign"
 
 
@@ -640,10 +702,113 @@ def _lands_in_place(f: FileStatus) -> bool:
     path: a linked `~/.claude` is fine for an install the operator asked for.
     """
     folder = installed_path(f.skill).parent
-    landing, root = folder.resolve(), folder.parent.resolve()
-    if landing != root and root not in landing.parents:
+    if _leads_away(folder):
         return False
-    return f.target.parent.resolve() == (landing / f.path).parent
+    return os.path.realpath(f.target.parent) == str((_real(folder) / f.path).parent)
+
+
+def _real(path: Path) -> Path:
+    return Path(os.path.realpath(path))
+
+
+def _dangles(path: Path) -> bool:
+    """Whether this is a link to nothing. One into a folder clu may not enter is
+    not: there may well be something there."""
+    if not os.path.islink(path):
+        return False
+    try:
+        os.stat(path)
+    except PermissionError:
+        return False
+    except OSError:
+        return True
+    return False
+
+
+def _leads_away(folder: Path) -> bool:
+    """Whether a skill's folder is a link clu does not write through: to nothing,
+    out of `~/.claude/skills`, to that folder itself, or into the folder of
+    another bundled skill, whose files the write would replace. A link to any
+    other folder beside it is fine.
+    """
+    if not os.path.islink(folder):
+        return False
+
+    def landing(path: Path) -> Path:
+        # The disk may not tell `plan` from `PLAN`.
+        return Path(os.path.realpath(path).casefold())
+
+    root, parents = landing(folder.parent), landing(folder).parents
+    others = {landing(folder.parent / name) for name in bundled_skills() if name != folder.name}
+    return _dangles(folder) or root not in parents or bool(others & {landing(folder), *parents})
+
+
+@dataclass(frozen=True)
+class Obstacle:
+    """One path the operator has to decide about, what is the matter with it, and
+    the skills it was found for."""
+
+    path: Path
+    what: str
+    skills: tuple[str, ...]
+
+    def __str__(self) -> str:
+        return f"{self.path} ({self.what})"
+
+
+def obstacles(problems: Iterable[tuple[FileStatus, str]]) -> list[Obstacle]:
+    """What to tell the operator about these files and the reasons `repair` or
+    `plan_install` gave for them, each path once.
+
+    Every message about a skill file is made from this, so that two commands
+    never name different paths, or describe one path differently. The path is
+    the thing that has to go, which may be a folder above several of the files.
+    """
+    found: dict[Path, tuple[str, dict[str, None]]] = {}
+    for f, reason in problems:
+        path, what = _culprit(f, reason)
+        found.setdefault(path, (what, {}))[1][f.skill] = None
+    return [Obstacle(path, what, tuple(skills)) for path, (what, skills) in found.items()]
+
+
+def _culprit(f: FileStatus, reason: str) -> tuple[Path, str]:
+    if reason == "foreign":
+        return f.target, "edited locally" if f.recorded else "not a version clu knows"
+    if reason == "symlink":
+        return _linked(_link_in_the_way(f))
+    for folder in reversed(f.target.parents):
+        if os.path.isdir(folder) and os.access(folder, os.X_OK):
+            continue
+        if os.path.islink(folder):
+            return _linked(folder)
+        return folder, UNREADABLE if os.path.isdir(folder) else "occupied by a file"
+    return f.target, "occupied by a folder" if os.path.isdir(f.target) else UNREADABLE
+
+
+UNREADABLE = "unreadable: check permissions"
+
+
+def _linked(link: Path) -> tuple[Path, str]:
+    if _dangles(link):
+        return link, "linked to nothing"
+    closed = "" if os.access(link, os.R_OK) else f", {UNREADABLE}"
+    return link, f"linked to {_real(link)}{closed}"
+
+
+def _link_in_the_way(f: FileStatus) -> Path:
+    """The link to blame for a `symlink` problem with this file.
+
+    One that keeps `plan_install` from writing comes first. That is not always
+    the first link on the path: a skill's folder may be a link to one beside
+    it, and removing that would not help.
+    """
+    folder = installed_path(f.skill).parent
+    if _leads_away(folder):
+        return folder
+    links = _links(f.target)
+    inside = [p for p in links if folder in p.parents and p != f.target]
+    # No link at all only when it was removed since the scan.
+    return inside[-1] if inside else next(iter(links), f.target)
 
 
 def install(plan: InstallPlan) -> Receipt:

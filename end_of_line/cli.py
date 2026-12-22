@@ -658,11 +658,10 @@ def main(argv: list[str] | None = None) -> int:
     p_install_skill = sub.add_parser(
         "install-skill",
         help="Copy bundled skills into ~/.claude/skills/<name>/ "
-        "so Claude Code can find them. Seven skills ship "
-        "(audit-skill, brainstorm, clu-monitor, clu-phase, clu-plan, "
-        "clu-reply, plan). Default installs all; use --only to install one.",
+        "so Claude Code can find them; --list names them. "
+        "Default installs all; use --only to install one.",
         description="Copy bundled skills into ~/.claude/skills/<name>/ "
-        "so Claude Code can find them. Seven skills ship: "
+        "so Claude Code can find them: "
         "/audit-skill (drift audit of a bundled SKILL.md against "
         "current code), /brainstorm (parallel-persona pre-planning "
         "for fuzzy problem spaces), /clu-monitor (Monitor arming for "
@@ -670,7 +669,10 @@ def main(argv: list[str] | None = None) -> int:
         "(worker dispatch entry — required for clu to function), "
         "/clu-plan (clu-format master + sub-plan authorship), "
         "/clu-reply (explicit blocker reply for scripted contexts), "
-        "/plan (project-agnostic plan authorship). "
+        "and the plan-skill set, copied from https://github.com/smabe/plan-skill: "
+        "/plan (project-agnostic planning and execution), /commit, /auto-review "
+        "and /tdd. Those four use each other's files, so they are installed and "
+        "updated together. "
         "Default installs all; pass --only <name> to install one. A copy "
         "clu installed and nobody edited is replaced; a skill with a file clu "
         "did not write is skipped by name and the rest install.",
@@ -2508,46 +2510,68 @@ def _refuse_on_unreadable_queue(orch_dir: Path, exc: BaseException) -> int:
     )
 
 
-# Skills clu bundles for convenience but is NOT the canonical source of —
-# `plan` / `brainstorm` are general skills the operator may maintain their own
-# (richer) copy of. An installed copy that differs from clu's bundle is the
-# expected steady state, not staleness, so the drift check skips them: warning
-# would be noise, and following its `install-skill` suggestion could replace
-# the operator's copy with clu's. They stay installable/listable via install-skill;
-# only the unsolicited drift warning is suppressed. Must be a subset of
-# `skill_sync.bundled_skills()` (tests/test_skill_drift.py guards this).
-VENDORED_SKILLS = frozenset({"brainstorm", "plan"})
+def _install_advice(plan: skill_sync.InstallPlan) -> str | None:
+    """The command that installs this skill or group, with everything of the
+    operator's that it would touch, or None while it would be refused.
 
-# Refusal reasons from `skill_sync.repair()` in the operator's words. "left
-# alone" is the user-facing phrasing of `foreign`; the two must not drift
-# apart, which is why doctor's foreign section says the same thing.
-_REPAIR_REASONS = {
-    "foreign": "edited locally",
-    "symlink": "symlink on its path",
-    "unreadable": "unreadable",
-    "missing": "missing, run `clu install-skill`",
-}
-
-
-def _left_alone(refused: list[tuple[str, str]]) -> list[str]:
-    """What `repair()` refused, one entry per skill or group.
-
-    Names everything held back and then the files at fault, because one file
-    keeps its whole skill, and the skill its whole group, from being updated.
+    One sentence, because `--force` acts on the whole unit: advice that names
+    one file and overwrites another costs the operator the other. `--only`
+    keeps the rest of the installed skills out of it for the same reason.
     """
+    if not plan.force_helps:
+        return None
+    force = " --force" if plan.problems else ""
+    command = f"`clu install-skill --only {plan.unit[0]}{force}`"
+    leftovers = [*(p for p in plan.problems if p[0].dropped), *plan.kept]
+    effects = [
+        f"{effect} {' and '.join(map(str, touched))}{suffix}"
+        for effect, problems, suffix in (
+            ("overwrite", [p for p in plan.problems if not p[0].dropped], ""),
+            ("replace the link", plan.replaced, ""),
+            ("install the rest and keep", leftovers, ", no longer part of the skill"),
+        )
+        if (touched := skill_sync.obstacles(problems))
+    ]
+    return f"{command} would {', and '.join(effects)}" if effects else f"run {command}"
+
+
+def _left_alone(
+    refused: list[tuple[skill_sync.FileStatus, str]], plans: list[skill_sync.InstallPlan]
+) -> tuple[list[str], list[str]]:
+    """What `repair()` refused, one entry per skill or group, and what is in the
+    way of all of them, such as a linked `~/.claude`.
+
+    An entry names everything held back and then what is at fault, because one
+    file keeps its whole skill, and the skill its whole group, from being
+    updated. What would stop `clu install-skill`, according to `plans`, is named
+    too: that command is only recommended when it would go ahead, and otherwise
+    `--dry-run`, which lists what is in the way and needs no project.
+    """
+    skills = Path.home() / ".claude" / "skills"
     entries: list[str] = []
-    for unit in skill_sync.units():
-        causes = [(key, why) for key, why in refused if key.partition("/")[0] in unit]
-        if not causes:
+    above: list[str] = []
+    for plan in plans:
+        held = [(f, why) for f, why in refused if f.skill in plan.unit]
+        if not held:
             continue
         details: list[str] = []
-        for key, why in causes:
-            # A file of a lone skill needs no skill name in front of it, and
-            # that skill's own SKILL.md needs no name at all.
-            where = key if len(unit) > 1 else key.partition("/")[2]
-            details.append(f"{where} {_REPAIR_REASONS[why]}".strip())
-        entries.append(f"{' + '.join(unit)} ({', '.join(details)})")
-    return entries
+        causes = [(f, why) for f, why in held if why != "missing"]
+        for obstacle in skill_sync.obstacles([*plan.problems, *causes]):
+            if skills not in obstacle.path.parents:
+                above.append(str(obstacle))
+                continue
+            # A file of a lone skill needs no skill name in front of it, and a
+            # SKILL.md goes by the name of its skill.
+            parts = obstacle.path.relative_to(skills).parts[len(plan.unit) == 1 :]
+            name = "/".join(parts).removesuffix("SKILL.md").rstrip("/")
+            details.append(f"{name} {obstacle.what}".strip())
+        # One command installs them all, so it is named once.
+        if missing := [f.skill for f, why in held if why == "missing"]:
+            details.append(f"{' + '.join(missing)} missing")
+        advice = None if plan.problems else _install_advice(plan)
+        details.append(advice or "see `clu install-skill --dry-run`")
+        entries.append(f"{' + '.join(plan.unit)} ({', '.join(details)})")
+    return entries, list(dict.fromkeys(above))
 
 
 def _refresh_bundled_skills() -> None:
@@ -2563,12 +2587,12 @@ def _refresh_bundled_skills() -> None:
     worth reading. A `foreign` copy is still named every time, because a
     skipped edit the operator never hears about is worse than a repeated line.
 
-    `VENDORED_SKILLS` is an OWNERSHIP signal here, exactly as in doctor, and
-    NOT a write guard: `plan` and `brainstorm` are ones clu bundles without
-    being canonical for, and the operator's own copy is normally a symlink
-    into their own checkout. Naming those on every run would put a permanent
-    line on a command that is meant to be quiet. What protects them from being
-    WRITTEN is the symlink on their path, never their name.
+    What `skill_sync.operators_own()` names is left out, exactly as in doctor:
+    a skill clu is not the source of, linked in from the operator's own
+    checkout or written by them, would put a permanent line on a command that is
+    meant to be quiet.
+    Everything else about those skills is reported, above all a set that is
+    incomplete: this line is where the operator learns to run `clu install-skill`.
 
     A failed write is reported and swallowed: refreshing skills is a
     convenience beside the command the operator actually ran, and a broken
@@ -2576,6 +2600,14 @@ def _refresh_bundled_skills() -> None:
     """
     try:
         result = skill_sync.repair()
+        left_alone: list[str] = []
+        above: list[str] = []
+        if result.refused:
+            own = skill_sync.operators_own(skill_sync.scan())
+            left_alone, above = _left_alone(
+                [(f, why) for f, why in result.refused if f.skill not in own],
+                skill_sync.plan_install(None, force=False),
+            )
     except (*db.DEGRADABLE_ERRORS, ValueError) as exc:
         # DbBusy is a RuntimeError and a sqlite error is neither — catching
         # only OSError would let a contended install receipt abort the command
@@ -2589,9 +2621,10 @@ def _refresh_bundled_skills() -> None:
     parts: list[str] = []
     if result.updated:
         parts.append("updated " + ", ".join(result.updated))
-    refused = [(k, r) for k, r in result.refused if k.partition("/")[0] not in VENDORED_SKILLS]
-    if refused:
-        parts.append("left alone: " + ", ".join(_left_alone(refused)))
+    if left_alone:
+        parts.append("left alone: " + ", ".join(left_alone))
+    if above:
+        parts.append("in the way: " + ", ".join(above))
     if parts:
         print("skills: " + " · ".join(parts))
 
@@ -2655,33 +2688,6 @@ def _inject_claude_md_note(claude_md: Path) -> None:
     claude_md.write_text(prior + "\n\n" + section)
 
 
-def _install_skips(plan: skill_sync.InstallPlan) -> list[str]:
-    """Why install-skill leaves this skill or group alone, one line per cause."""
-    names = ", ".join(plan.unit)
-    lines: list[str] = []
-    for f, reason in plan.problems:
-        if f.dropped:
-            lines.append(
-                f"{names}: {f.target} is no longer part of the skill, but clu will not "
-                f"delete it ({_REPAIR_REASONS[reason]}); pass --force to keep it and "
-                f"install the rest"
-            )
-        elif reason == "symlink":
-            parent = f.target.parent
-            lines.append(
-                f"{names}: {parent} resolves to {parent.resolve()}; clu will not write "
-                f"through a linked folder. Remove the link if you want clu's copy"
-            )
-        elif reason == "blocked":
-            lines.append(f"{names}: something that is not a file is in the way of {f.target}")
-        else:
-            lines.append(
-                f"{names}: {f.target} is {_REPAIR_REASONS[reason]}; pass --force to overwrite it"
-            )
-    # Several files behind one link share a parent, and so a line.
-    return list(dict.fromkeys(lines))
-
-
 def cmd_install_skill(args) -> int:
     bundled_skills = skill_sync.bundled_skills()
     if args.list:
@@ -2710,14 +2716,17 @@ def cmd_install_skill(args) -> int:
         # with skills vendored from another repo a skip is the expected steady
         # state every run, and labelling the expected outcome a warning is the
         # noise this exists to remove.
-        for line in _install_skips(plan):
-            print(f"skipped {line}", file=sys.stderr)
         if not plan.problems:
-            for f in plan.kept:
-                print(
-                    f"kept {f.target}: no longer part of the skill, and not as clu wrote it",
-                    file=sys.stderr,
-                )
+            for kept in skill_sync.obstacles(plan.kept):
+                print(f"kept {kept}, no longer part of the skill", file=sys.stderr)
+            continue
+        if advice := _install_advice(plan):
+            lines = [advice]
+        else:
+            in_the_way = skill_sync.obstacles(plan.problems)
+            lines = [f"{o} is in the way; move it if you want clu's copy" for o in in_the_way]
+        for line in lines:
+            print(f"skipped {', '.join(plan.unit)}: {line}", file=sys.stderr)
     ready = [plan for plan in plans if not plan.problems]
     # Skipping is only a partial outcome while something else installs.
     # Exiting 0 when no part of the request was honored would report success
@@ -3434,18 +3443,23 @@ def _print_skill_drift_health() -> None:
     skill matches; skills that aren't installed aren't drift.
 
     A differing copy is reported one of two ways, never one indistinguishable
-    message: a file clu wrote that is just behind gets the re-sync line; one
-    that matches no version clu ever shipped is named as a local edit clu
-    leaves alone, because replacing it would destroy the edit.
+    message: a file clu wrote that is just behind is updated by the next `clu
+    queue add`; one that matches no version clu ever shipped is named as a file
+    clu leaves alone, because replacing it would destroy somebody's work.
 
-    `VENDORED_SKILLS` acts here as an OWNERSHIP signal, not a write guard:
-    clu isn't canonical for those, so neither a content difference nor a
-    symlinked install is worth a warning — both are their expected steady
-    state. A dangling or unreadable install is reported for every skill.
+    A command is only recommended when `plan_install` says that it would go
+    ahead, and only next to everything of the operator's it would touch.
+
+    Neither a difference nor a missing member is reported for the skills in
+    `skill_sync.operators_own()`: clu is not the source of those, and the
+    operator has their own. A dangling or unreadable install is reported
+    for every skill.
     """
     try:
         by_name = {s.name: s for s in skill_sync.scan()}
         groups = [[by_name[name] for name in unit] for unit in skill_sync.units()]
+        own = skill_sync.operators_own(by_name.values())
+        plans = {plan.unit: plan for plan in skill_sync.plan_install(None, force=False)}
     except (OSError, ValueError) as exc:
         print(
             f"clu's own list of skill files is unusable ({type(exc).__name__}: {exc}) — "
@@ -3459,49 +3473,59 @@ def _print_skill_drift_health() -> None:
     if manifest_problem is not None:
         print(
             f"clu's shipped skill fingerprints are unreadable ({manifest_problem}) — "
-            "skills clu installed will be misreported below as local edits"
+            "skills clu installed will be misreported below as versions it doesn't know"
         )
     drifted: list[skill_sync.FileStatus] = []
-    foreign: list[skill_sync.FileStatus] = []
-    missing: list[tuple[str, str]] = []
-    for members in groups:
-        stale = [f for f in skill_sync.stale_files(members) if f.skill not in VENDORED_SKILLS]
-        problems = skill_sync.repair_problems(members)
-        # What re-syncing would not fix is NEVER listed as drift: one file clu
-        # may not replace keeps its whole skill or group from updating, and
-        # telling the operator to run a command that will refuse is worse than
-        # not mentioning the difference. The problem is reported instead.
-        if not problems:
-            drifted += stale
-        foreign += [f for f in stale if skill_sync.file_problem(f) == "foreign"]
-        for name, reason in problems:
-            if reason == "missing" and name not in VENDORED_SKILLS:
-                missing.append((name, ", ".join(s.name for s in members if s.name != name)))
-    unusable: list[tuple[skill_sync.FileStatus, str]] = []
+    missing: list[str] = []
+    decisions: list[str] = []
+    in_the_way: list[tuple[skill_sync.FileStatus, str]] = []
     for s in by_name.values():
         if s.placement == "absent":
             continue  # nothing installed is nothing to report — not even a path
-        # A link at or above the skill's folder is one finding about the skill,
-        # so SKILL.md stands for every file behind it.
-        linked = not skill_sync.is_writable_target(s.target.parent)
-        for f in (s.skill_md,) if linked else s.files:
-            if f.placement == "broken":
-                unusable.append((f, "dangling symlink, points at nothing"))
-            elif f.placement == "unreadable":
-                unusable.append((f, "can't be read, check permissions"))
-            elif not f.writable and s.name not in VENDORED_SKILLS:
-                # Keyed on `writable`, not on a `link` placement: the symlink
-                # is usually a DIRECTORY, which leaves the leaf a regular file.
-                # A placement-only test misses every install shaped that way.
-                behind = any(not g.current for g in s.files) if linked else not f.current
-                differs = " and differs from the bundle" if behind else ""
-                unusable.append(
-                    (f, f"a symlink on its path{differs}; clu won't write through it")
-                )
+        for f in s.files:
+            reason = skill_sync.file_problem(f)
+            # A link that works is the operator's business in a skill of theirs.
+            if reason == "unreadable" or (
+                reason == "symlink" and (f.placement == "broken" or s.name not in own)
+            ):
+                in_the_way.append((f, reason))
+    for members in groups:
+        if members[0].name in own:
+            continue
+        # What an update would not fix is NEVER listed as drift: one file clu
+        # may not replace keeps its whole skill or group from updating, and
+        # telling the operator to run a command that will refuse is worse than
+        # not mentioning the difference. The problem is reported instead.
+        problems = skill_sync.repair_problems(members)
+        if not problems:
+            drifted += skill_sync.stale_files(members)
+            continue
+        plan = plans[tuple(s.name for s in members)]
+        for name in (f.skill for f, reason in problems if reason == "missing"):
+            others = ", ".join(s.name for s in members if s.name != name)
+            missing.append(f"  {name} — missing; installed together with {others}")
+        if advice := _install_advice(plan):
+            decisions.append(f"  {' + '.join(plan.unit)} — {advice}")
+        else:
+            in_the_way += plan.problems
+    unusable: list[str] = []
+    for obstacle in skill_sync.obstacles(in_the_way):
+        # Not said of a file that could not be compared, nor of the operator's own.
+        differing = [
+            name
+            for name in obstacle.skills
+            if name not in own
+            and any(
+                not f.current and f.placement not in ("broken", "unreadable")
+                for f in by_name[name].files
+            )
+        ]
+        suffix = f"; differs from the bundle: {', '.join(differing)}" if differing else ""
+        unusable.append(f"  {', '.join(obstacle.skills)} — {obstacle}{suffix}")
     if drifted:
         print(
             "Installed skills differ from the bundle "
-            "(re-sync with `clu install-skill --only <name>`):"
+            "(the next `clu queue add` or `clu init` updates them):"
         )
         for f in drifted:
             if f.dropped:
@@ -3513,22 +3537,13 @@ def _print_skill_drift_health() -> None:
             else:
                 state = "has the wrong executable bit"
             print(f"  {f.skill} — {f.target} {state}")
-    if foreign:
-        print("Installed skills clu didn't write (left alone — edited locally):")
-        for f in foreign:
-            outcome = "update the skill and keep this file" if f.dropped else "overwrite the edit"
-            print(
-                f"  {f.skill} — {f.target} matches no version clu shipped; "
-                f"`clu install-skill --only {f.skill} --force` would {outcome}"
-            )
-    if missing:
-        print("Skills that need another one that isn't installed (run `clu install-skill`):")
-        for name, others in missing:
-            print(f"  {name} — missing; installed together with {others}")
-    if unusable:
-        print("Installed skills clu can't compare or re-sync:")
-        for f, reason in unusable:
-            print(f"  {f.skill} — {reason}: {f.target}")
+    for header, lines in (
+        ("Skills that need another one that isn't installed (what to do is below):", missing),
+        ("Installed skills clu leaves alone:", decisions),
+        ("Installed skills clu can't compare or re-sync:", unusable),
+    ):
+        if lines:
+            print("\n".join([header, *lines]))
 
 
 #: The oldest git that can answer a mergeability question. 2.38 is where

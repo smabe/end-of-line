@@ -4,9 +4,9 @@
 **Approval: APPROVED 2026-12-21**
 Approval provenance: operator, "Approved pending the audit", given to the question whether they approve and whether to start once the audit is clean. The audit closed clean the same day, and no repair changed what was approved.
 **Authored at: 97a1ed577e76d7c2b21779024f2221f26ae5018a**
-Current: p1 (5df1e6b), p2 (plan-skill 3a517c0) and p3 (plan-skill aef4d8f) committed; p8 complete, commit pending; p4 and p5 in progress in the plan-skill checkout, with separate files
-Read: `plans/plan-skill-p1.md`
-Next: commit p4 and p5; then p6 with the operator
+Current: p1 (5df1e6b), p2 (plan-skill 3a517c0) and p3 (plan-skill aef4d8f) committed; p8 (16ba127) and p4 (plan-skill c4d946b) committed, with one check of p4 open: a real Codex receipt in HealthData's gate; p5 committed (plan-skill 0e20957)
+Read: `plans/plan-skill-p6.md`
+Next: p10. p9 is complete; p6 is complete (abe-skills aa35e6f), and p7 is published (plan-skill `main` f74e62b) and passes on Linux and macOS
 Blockers: none for p1 to p4; later operator steps are listed below
 Validation: none yet
 Other source baseline: abe-skills `753412f` (clean). plan-skill does not exist yet.
@@ -67,7 +67,7 @@ Anyone can install the operator's planning workflow from a public MIT repo, plan
 **Phase p6 — the operator's machine runs from plan-skill**
 - Enters when: p3, p4 and p5 are committed, and no other session is executing a plan
 - Done signal: Done criteria in the shard
-- If it fails: run the undo script
+- If it fails: run `~/.claude/.abe-skills-backup/plan-skill-switch/undo.sh`
 - Shard: `plans/plan-skill-p6.md`
 
 **Phase p7 — plan-skill is public**

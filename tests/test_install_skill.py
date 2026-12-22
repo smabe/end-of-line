@@ -114,7 +114,9 @@ class FreshInstallTests(InstallSkillTestBase):
 
 class OnlyFlagTests(InstallSkillTestBase):
     def test_only_each_bundled_skill_isolates_install(self):
-        """Per-skill: `--only X` installs X and no other bundled skill."""
+        """Per-skill: `--only X` installs X, its group if it has one, and no
+        other bundled skill."""
+        unit_of = {name: unit for unit in skill_sync.units() for name in unit}
         for name in skill_sync.bundled_skills():
             with self.subTest(skill=name):
                 # Re-isolate HOME and the XDG base per subTest so neither a
@@ -136,8 +138,8 @@ class OnlyFlagTests(InstallSkillTestBase):
                         rc = main(["install-skill", "--only", name])
                     self.assertEqual(rc, int(ExitCode.OK))
                     for n, target in targets.items():
-                        if n == name:
-                            self.assertTrue(target.exists(), f"{name} not installed")
+                        if n in unit_of[name]:
+                            self.assertTrue(target.exists(), f"{n} not installed")
                             self.assertEqual(
                                 target.read_bytes(),
                                 self.bundled_bytes_by_name[n],
@@ -318,7 +320,7 @@ class MultipleEscapeTests(InstallSkillTestBase):
     """Every escaping skill is named in ONE RUN — one stderr line each, not
     one skill per re-run.
 
-    The pre-flight visits all seven before writing, so it has already
+    The pre-flight visits every skill before writing, so it has already
     computed every escape by the time the first one is found. Returning on
     the first would make an operator with two symlinked skills discover them
     one run at a time. The lines are separate by design so each names its own
@@ -331,6 +333,8 @@ class MultipleEscapeTests(InstallSkillTestBase):
         super().setUp()
         self.escapes = {}
         self.canonical_bodies = {}
+        # `plan` is installed with these three or not at all.
+        self.held_back = {"commit", "auto-review", "tdd"}
         for name in ("brainstorm", "plan"):
             canonical = self.home / "abe-skills" / "skills" / name
             canonical.mkdir(parents=True)
@@ -346,14 +350,20 @@ class MultipleEscapeTests(InstallSkillTestBase):
 
     def test_every_escaping_skill_is_named_in_a_single_run(self):
         rc, _, err = self._run("--force")
-        # Two skills escape, five remain: the run installs the five and
-        # exits OK rather than refusing wholesale.
+        # Two skills escape, one of them in a group: the run installs every
+        # other skill and exits OK rather than refusing wholesale.
         self.assertEqual(rc, int(ExitCode.OK))
         for name, canonical in self.escapes.items():
             self.assertIn(name, err)
             self.assertIn(str(canonical.resolve()), err)
+        # `plan` has folders inside it; they lie behind the same one link.
+        skips = [line for line in err.splitlines() if line.startswith("skipped ")]
+        self.assertEqual(len(skips), len(self.escapes), skips)
         for name, target in self.targets.items():
             if name in self.escapes:
+                continue
+            if name in self.held_back:
+                self.assertFalse(target.exists(), f"{name} installed without its group")
                 continue
             self.assertTrue(target.exists(), f"{name} not installed")
             self.assertEqual(
@@ -364,7 +374,7 @@ class MultipleEscapeTests(InstallSkillTestBase):
 
     def test_skipped_destinations_untouched_by_the_successful_run(self):
         # The abort made this trivially true; under skip semantics the run
-        # writes five files with the escaping symlinks still on disk, which
+        # writes the other skills with the escaping symlinks still on disk, which
         # is the moment the operator's checkout is actually at risk.
         rc, _, _ = self._run("--force")
         self.assertEqual(rc, int(ExitCode.OK))
@@ -587,10 +597,17 @@ class ProvenanceRecordTests(InstallSkillTestBase):
             {"clu-reply": skill_sync.digest(self.targets["clu-reply"].read_bytes())},
         )
 
-    def test_default_install_records_every_skill(self):
+    def _listed_keys(self) -> set[str]:
+        return {
+            skill_sync.file_key(name, path)
+            for name, paths in skill_sync.load_file_list().items()
+            for path in paths
+        }
+
+    def test_default_install_records_every_file(self):
         rc, _, _ = self._run()
         self.assertEqual(rc, int(ExitCode.OK))
-        self.assertEqual(sorted(skill_sync.installed_record()), sorted(skill_sync.bundled_skills()))
+        self.assertEqual(set(skill_sync.installed_record()), self._listed_keys())
 
     def test_a_recorded_install_scans_as_recognized_and_in_sync(self):
         self._run("--only", "clu-reply")
@@ -610,7 +627,7 @@ class ProvenanceRecordTests(InstallSkillTestBase):
         rc, _, _ = self._run()
         self.assertEqual(rc, int(ExitCode.OK))
         self.assertEqual(
-            sorted(skill_sync.installed_record()), sorted(self.targets.keys() - {"clu-phase"})
+            set(skill_sync.installed_record()), self._listed_keys() - {"clu-phase"}
         )
 
     def test_force_overwrite_updates_the_record_to_the_new_bytes(self):
@@ -755,6 +772,25 @@ class MultiFileInstallTests(InstallSkillTestBase):
                         linked = spoil == self._linked_folder
                         self.assertIn(str(companion.parent if linked else companion), err)
 
+    def test_the_link_that_leads_away_is_the_one_named(self):
+        # Two links on the path. `plan` leads to a folder beside it, where clu
+        # may write, so removing that one would not help.
+        self.outside = Path(self.tmp.name) / "outside"
+        self.outside.mkdir()
+        beside = self.skills / "plan-v2"
+        beside.mkdir(parents=True)
+        (self.skills / "plan").symlink_to(beside)
+        (beside / "references").symlink_to(self.outside)
+        self._ship("new")
+
+        _, _, err = self._run()
+
+        self.assertIn(
+            f"skipped plan: {self.skills}/plan/references "
+            f"(linked to {self.outside.resolve()}) is in the way",
+            err,
+        )
+
     @unittest.skipIf(IS_ROOT, "root writes into read-only folders")
     def test_a_folder_that_refuses_the_write_fails_its_skill_alone(self):
         self._ship("new")
@@ -806,6 +842,88 @@ class MultiFileInstallTests(InstallSkillTestBase):
         self.assertIn("skipped plan, commit", err)
         self.assertIn(str(mine), err)
 
+    def _edited_plan_beside(self) -> Path:
+        """clu installed `plan` before it was in a group, and the operator edited
+        it; returns that file. Each caller adds what is in `commit`'s place."""
+        self.bundle.ship({"plan": {"SKILL.md": b"# plan\n"}})
+        self._run()
+        self._ship_group()
+        plan = self.skills / "plan" / "SKILL.md"
+        plan.write_bytes(b"# plan, my edit\n")
+        return plan
+
+    def test_the_force_advice_names_every_file_it_would_overwrite(self):
+        plan = self._edited_plan_beside()
+        commit = self.skills / "commit" / "SKILL.md"
+        commit.parent.mkdir(parents=True)
+        commit.write_bytes(b"# my own commit\n")
+
+        _, _, err = self._run()
+
+        self.assertEqual(
+            err,
+            "skipped plan, commit: `clu install-skill --only plan --force` would overwrite "
+            f"{plan} (edited locally) and {commit} (not a version clu knows)\n",
+        )
+
+    def test_force_is_not_advised_when_it_would_be_refused(self):
+        plan = self._edited_plan_beside()
+        elsewhere = Path(self.tmp.name) / "elsewhere"
+        elsewhere.mkdir()
+        (self.skills / "commit").symlink_to(elsewhere)
+
+        _, _, err = self._run()
+
+        self.assertNotIn("--force", err)
+        self.assertIn(str(elsewhere.resolve()), err)
+        self.assertIn(f"{plan} (edited locally)", err)
+
+    def test_the_force_advice_names_a_link_it_would_replace(self):
+        plan = self._edited_plan_beside()
+        mine = Path(self.tmp.name) / "my-commit.md"
+        mine.write_bytes(b"# my own commit\n")
+        commit = self.skills / "commit" / "SKILL.md"
+        commit.parent.mkdir(parents=True)
+        commit.symlink_to(mine)
+
+        _, _, err = self._run()
+
+        self.assertEqual(
+            err,
+            "skipped plan, commit: `clu install-skill --only plan --force` would overwrite "
+            f"{plan} (edited locally), and replace the link {commit} "
+            f"(linked to {mine.resolve()})\n",
+        )
+
+    def test_a_folder_linked_to_another_skills_is_not_written_through(self):
+        # Installing `commit` there would put its SKILL.md over the other one.
+        def link(name: str, to: str) -> None:
+            (self.skills / name).symlink_to(to)
+
+        for rows in (
+            {"commit": "plan"},
+            {"commit": "plan/references"},
+            {"commit": "PLAN"},  # the same folder on a case-insensitive disk
+            {"commit": "solo"},
+            {"commit": "."},
+            {"commit": "shared", "plan": "shared"},
+        ):
+            with self.subTest(rows):
+                shutil.rmtree(self.skills, ignore_errors=True)
+                self._ship_group()
+                self._run()
+                (self.skills / "plan" / "references").mkdir()
+                (self.skills / "shared").mkdir()
+                for name, to in rows.items():
+                    shutil.rmtree(self.skills / name)
+                    link(name, to)
+                before = self._installed()
+
+                _, _, err = self._run("--only", "plan", "--force")
+
+                self.assertIn(f"skipped plan, commit: {self.skills}/commit (linked to", err)
+                self.assertEqual(self._installed(), before)
+
     # --- files dropped upstream -------------------------------------------
 
     def test_an_unedited_dropped_file_is_deleted(self):
@@ -843,10 +961,29 @@ class MultiFileInstallTests(InstallSkillTestBase):
         self.assertTrue(dropped.exists(), "an edited file was deleted")
         self.assertEqual(dropped.read_bytes(), b"# old, with my notes\n")
         self.assertIn(f"kept {dropped}", forced)
+        # The kept file is described as doctor describes it.
+        self.assertIn("(edited locally)", forced)
         # And from then on it is only a file the operator keeps.
         rc, _, err = self._run()
         self.assertEqual(rc, int(ExitCode.OK))
         self.assertNotIn("skipped", err)
+
+    def test_a_file_that_force_would_keep_is_not_in_the_way(self):
+        # Only the link is: with it gone, the same command goes ahead.
+        old = {"SKILL.md": b"# plan\n", "OLD.md": b"# old\n"}
+        self._ship("old", plan=old)
+        self._run()
+        self._ship("new")
+        kept = self.skills / "plan" / "OLD.md"
+        kept.write_bytes(b"# old, with my notes\n")
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        (self.skills / "plan" / "references").symlink_to(outside)
+
+        _, _, err = self._run("--force")
+
+        self.assertIn(f"skipped plan: {self.skills}/plan/references (linked to", err)
+        self.assertNotIn(str(kept), err)
 
 
 if __name__ == "__main__":

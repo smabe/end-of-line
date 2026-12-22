@@ -5,7 +5,8 @@ Phase p10 makes a push to plan-skill's main open a pull request in end-of-line t
 ## Current state
 Current: not started
 Next: write the refresh script against a local plan-skill checkout
-Blockers: two GitHub settings only the operator can make, needed for Done criteria
+Blockers: two GitHub settings only the operator can make, needed for Done criteria: the token as the secret `CLU_REFRESH_TOKEN` in plan-skill, and pull requests from Actions in end-of-line; asked 2026-12-21
+Operator, 2026-12-21: "let's go with the automated sync when ready", then told which pushes that covers: end-of-line's local commits of this plan with this phase, and in plan-skill the `notify-clu.yml` commit and two small real changes
 Validation: none yet
 
 ## Locked decisions
@@ -29,6 +30,7 @@ Validation: none yet
 - `~/projects/plan-skill/.github/workflows/notify-clu.yml` — on a push to main, start the refresh
 
 ## Decisions & findings
+- From p9: repair the open findings in its shard here, and correct in plan-skill the two paths `/plan` names that clu leaves out. That correction can be one of the two small changes the proof needs.
 - The checks run inside the refresh job. GitHub holds any workflow started by a pull request made with the workflow's own token until a person approves it, so the description carries the evidence instead.
 - All 2588 tests passed in a Linux container on Python 3.11. ruff and basedpyright have not been run on Linux yet.
 

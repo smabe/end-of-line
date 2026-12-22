@@ -3,10 +3,10 @@
 Phase p9 replaces clu's hand-made copy of `/plan` with the four plan-skill folders, taken from a pinned commit.
 
 ## Current state
-Current: not started
-Next: vendor the pinned folders and list their files. Audit note: `test_vendored_differs_native_in_sync_is_quiet` expects the old message behaviour and must change
+Current: complete, committed in end-of-line as "Ship the plan-skill set in clu"
+Next: none
 Blockers: none
-Validation: none yet
+Validation: 2659 tests pass on Python 3.14.3 and on 3.11.15; basedpyright, ruff and the manifest check pass. A wheel built from the staged files holds exactly the 29 listed skill files, the lists and the notices, and its `clu install-skill` installed all ten skills into an empty home. `--dry-run` on the operator's Mac skips the linked skills by name. Four review rounds by Claude finders, because Codex was at its limit; the last left eight minor findings, listed below
 
 ## Locked decisions
 - plan, commit, auto-review and tdd are one group under p8's rules, because `/plan` calls scripts and text in the other three.
@@ -41,6 +41,20 @@ Validation: none yet
 - With the current upstream folder copied in, ruff reported 12 errors and basedpyright 4, all in vendored files; hence the exclusions.
 - From p8: a group made of the operator's own links with one member absent is reported as `missing` if clu recognizes the linked bytes; the message rule above must cover that.
 - From p8: `install-skill`'s help text names the seven skills in prose, and README says seven; both change here. The one-file note in the bundled plan's header goes with the replaced file.
+- Pinned: plan-skill 1d122fe. Its f74e62b changes only a test, so the shipped files are the same.
+- Added in review: a skill of the same name that clu has no record of writing, such as the operator's own `/commit`, is left alone without a message. Every message about a skill file comes from `skill_sync.obstacles()`, and no message recommends an install that would refuse, or one that replaces something it does not name.
+- Some tests were removed or changed beyond the Retire list, because `plan` is now in a group: `test_manifest_covers_exactly_the_bundled_skills`, `test_vendored_skill_not_flagged`, `test_vendored_differs_native_in_sync_is_quiet` and `test_vendored_skills_subset_of_bundled`. Test-first order is unverified for the changed assertions in `tests/test_install_skill.py`.
+- `/plan` names `scripts/fixtures/run.sh` and `evals/evals.json`, which clu leaves out; the wording changes upstream, in p10.
+- Open after round 4, all minor and in unusual states of the skills folder. To repair with p10's changes to the same files, so that they are reviewed:
+  1. `_leads_away`: a skill linked to the skills root makes clu refuse other skills' harmless links.
+  2. `_linked`: a linked folder is tested for read permission instead of entry permission.
+  3. When everything is blocked, the refresh line repeats its advice for each skill, and the `--dry-run` it names exits 7 after listing the obstacles.
+  4. A folder clu may not write to is not noticed before the advice (older for an edited skill).
+  5. A dangling `~/.claude` is not recognized (older).
+  6. A `SKILL.md` that links to a folder is refused even with `--force` (older).
+  7. `docs/reference.md` says that an install is only named when it would go ahead; the refresh line names `--dry-run` otherwise.
+  8. Doctor's docstring leaves out the third way it reports a differing copy.
+- Older and outside the skill code: on Python 3.11 `clu doctor` ends in `PermissionError` when `~/.claude` has mode 000 (coolant plugin lookup).
 
 ## Failure modes to anticipate
 - A clu user already has their own `/commit`. The group is skipped by name and clu's own skills still install.

@@ -11,7 +11,7 @@ Validation: none yet
 ## Locked decisions
 - No polling (operator, 2026-12-21: do not spend laptop CPU on waits and wakeups). Nothing runs on an interval, and no process stays running. The login check is a LaunchAgent with `RunAtLoad` and no `StartInterval`, `KeepAlive` or calendar time.
 - Sources: plan-skill's record (`plan-worktree.<slug>.path`, `.branch`, `.launcher` in each project's Git config; no `.launcher` means Orca) and `claude agents --json --all`. clu never reads `~/.claude/jobs` and never puts /plan plans in its registry, where every tick would fail on them.
-- A plan's sessions are the rows whose `cwd` is the recorded path.
+- A plan's sessions are the rows whose `cwd` is the recorded path or a folder below it.
 - State words, the same as plan-skill's `status`. A row is live when it has a process and its `state` is not `failed`. Live rows decide; only when there are none does the most recent row count. First match wins:
 
 | Rows for the path | Word |

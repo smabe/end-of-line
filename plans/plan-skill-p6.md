@@ -3,10 +3,11 @@
 Phase p6 makes the operator's Claude Code and Codex use the local plan-skill checkout, with abe-skills holding no second copy, and proves the whole flow from approval to landing.
 
 ## Current state
-Current: not started
-Next: write and test the undo script
-Blockers: the operator trusts the scratch repo by running `claude` in it once, and adds it to Orca, for the end-to-end check only
-Validation: none yet
+Current: complete; the switch is live and abe-skills aa35e6f is on its local main (2026-12-21)
+Next: none. The operator waived the two checks that need Codex on 2026-12-21 ("I already know codex works"): a new Codex session, and `/commit` with a Codex receipt in a HealthData clone. Neither was run
+Blockers: none
+Validation: all seven suites left in abe-skills pass (gate 753, local review 169 with 1 skipped, dispatch 42, landing 35, unchecked rm 32, phase review 23, commit rules 6); none failed at 753412f
+Undo: `bash ~/.claude/.abe-skills-backup/plan-skill-switch/undo.sh`; it prints the git revert to run first. `links-before.txt` beside it lists the old links. Settings made for the switch are listed in abe-skills' README and are not undone by it
 
 ## Locked decisions
 - One source: `~/.claude/skills/{plan,commit,auto-review,tdd}` and the same names in `~/.agents/skills` link straight to `~/projects/plan-skill/skills/`. abe-skills keeps no copies. An earlier hand-synced mirror shipped bugs already fixed at the source, which is the failure this avoids.
@@ -33,6 +34,10 @@ Validation: none yet
 - plan-skill sets `landing.branch` to its checked-out branch, so its own edits are made in worktrees and land after review.
 - `hooks/skill-doctor.sh` warns about these links but does not repoint them, so `bootstrap.sh` must own them.
 - Undo: a script that restores the previous links and reverts the abe-skills commit, tried on a copy first.
+
+- End to end, 2026-12-21, in a trial repository; the coordinator approved and answered in the operator's place. Launcher `claude` (plan `farewell`): from "approve" the session started, committed the phase and asked whether to ship, about two minutes later, reading `waiting`; after "Ship it" the plan landed and the worktree, branch, record, log and session entry were gone. Launcher `orca` (plan `shout`): the same, also reading `waiting`; its cleanup tab stays open in Orca, as documented. Both reviews inside used the Claude fallback, because Codex was at its limit.
+- Reviewed by Claude agents in three rounds, because Codex was at its limit; no P1. Repaired: the phase suite tested the installed helper instead of the one under test, and passed with a broken one; bootstrap linked skills that plan-skill lacks. A `mkdir` line in the README was added after the last round.
+- After the landing, `skills/plan` in the abe-skills main checkout stays as a folder with ignored leftovers (`.DS_Store`, `scripts/__pycache__`). It is harmless; bootstrap skips it.
 
 ## Failure modes to anticipate
 - A session starts between removing a copy and linking the new one. Relink first, then land the removal.

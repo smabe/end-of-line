@@ -1855,6 +1855,14 @@ generated from it.
 - `source` is only for a skill copied from another repository, and records
   the commit it was copied from. No code reads it.
 
+The `plan-skill` group (`plan`, `commit`, `auto-review`, `tdd`) is copied
+unmodified from <https://github.com/smabe/plan-skill> at that commit, without
+its evals and test fixtures. Change those files there, not here: an edit here is
+lost at the next copy. ruff and basedpyright skip the four folders for the same
+reason. The repository's LICENSE and NOTICE.md are in
+`end_of_line/skills_licenses/plan-skill/` and have to stay in the wheel. No
+hooks are installed for these skills.
+
 After changing the list or any bundled skill file, run
 `python3 scripts/gen_skill_manifest.py` and commit the result. It rewrites the
 marked block of `pyproject.toml` and adds fingerprints to
@@ -1875,7 +1883,9 @@ marked block of `pyproject.toml` and adds fingerprints to
   "absent" | "broken" | "unreadable"`), `content` (`"in_sync" | "differs" |
   "unknown"`), `writable`, `provenance` (`"recognized" | "foreign" |
   "absent"`), `executable`, `dropped` (clu shipped it once and no longer
-  does), and the property `current`.
+  does), `recorded` (the install record has it, so foreign bytes are an edit of
+  clu's copy; without a record they may also be a file clu never wrote), and the
+  property `current`.
 - `SkillStatus` — frozen dataclass: `name` and `files`. `target`, `placement`,
   `content`, `writable` and `provenance` answer for its SKILL.md.
 - `file_key(name, path)` — what the install record and the manifest call a
@@ -1889,7 +1899,7 @@ marked block of `pyproject.toml` and adds fingerprints to
 - `repair(names=None) -> RepairResult` — bring installed units current. Called
   by `cmd_init` and the operator path of `cmd_queue_add`; never from a worker,
   never from the tick. `RepairResult` has `updated` (skill names) and
-  `refused` (list of `(file_key, reason)`, reason `"foreign" | "symlink" |
+  `refused` (list of `(FileStatus, reason)`, reason `"foreign" | "symlink" |
   "unreadable" | "missing"`).
 - `repair_problems(members)`, `stale_files(members)`, `file_problem(f)` — why
   repair leaves a scanned unit alone, and what it would otherwise change.
@@ -1897,6 +1907,11 @@ marked block of `pyproject.toml` and adds fingerprints to
 - `plan_install(names, *, force) -> list[InstallPlan]` and
   `install(plan) -> Receipt` — decide everything first, then write one unit.
   The caller saves the receipt.
+- `obstacles(problems) -> list[Obstacle]` — the path the operator has to decide
+  about, what is the matter with it and the skills it affects, each path once,
+  for `(file, reason)` pairs from either policy. `clu queue add`, `clu init`, `clu doctor` and
+  `clu install-skill` all print from it. A message that works out its own path
+  or wording ends up naming a different culprit than the next command does.
 - `record_install(name, digest)` and `installed_record()` — what clu last
   wrote, by `file_key`, in the `skills` table of the host database. An absent,
   locked, or newer-schema store reads as `{}` — this is a cache of clu's own
@@ -1921,18 +1936,32 @@ string when they are unusable), `shipped_fingerprints`.
 - A dropped file is deleted only when its bytes are recognized. An edited one
   holds an upgrade back; `install-skill --force` keeps it and installs the
   rest, after which it is ignored.
-- `placement` is decided with `is_symlink()` BEFORE the read — a read follows
+- Links are looked at with `os.path`, never with `Path.resolve()`,
+  `is_symlink()` or `exists()`. On Python 3.11 those raise for a link that leads
+  round in a circle or a folder clu may not enter, and that stops the command.
+- `placement` is decided by a link test BEFORE the read — a read follows
   the link, so a dangling symlink would otherwise read as "nothing installed",
   i.e. as no drift at all.
 - `writable` is a filesystem property, never a name: false when the leaf OR
   any parent component is a symlink. On a real machine the symlink is the
   skill DIRECTORY, so the leaf is a regular file and `placement` reads
   `"file"` — a placement-keyed guard never fires on the shape that matters.
-  `VENDORED_SKILLS` is an ownership signal for what gets REPORTED, not a
-  write guard.
+- `VENDORED_SKILLS`, the skills clu bundles but is not the source of, decides
+  what is worth REPORTING and never what may be written. `operators_own()`
+  uses it: `clu queue add`, `clu init` and `clu doctor` say nothing about such a
+  skill when the operator linked it in or clu has no record of writing it,
+  unless clu installed another member of its group, which the operator's own then
+  keeps from being updated. The exception is a dangling or unreadable one,
+  which doctor reports.
+- `plan_install()` is also what the messages ask before they recommend a
+  command: `clu install-skill` is only named when it would go ahead, for one
+  unit, and together with every file it would overwrite and every link it would
+  replace.
 - `install` is looser than `repair` about links: a linked `~/.claude` is fine,
   and a link in a file's own place is replaced. A linked folder that would
-  carry the write out of the skill's own folder is refused, `--force` or not.
+  carry the write out of the skill's own folder is refused, `--force` or not,
+  and so is a skill's folder linked to another bundled skill's: the install
+  would put one skill's SKILL.md over the other's.
 - `provenance` is a membership test over TWO sources — clu's install record
   and `skills_manifest.json` — never equality against one. One hash can only
   say "differs"; two sources tell an old clu copy apart from a hand edit.
@@ -2107,16 +2136,18 @@ operator (`tick`, `status`, `pause`, `resume`, `retry`, `init`,
   with `clu worktree gc --include-archived --confirm`).
 - `cmd_install_skill(args)` — copies the bundled `end_of_line/skills/*`
   trees into `~/.claude/skills/`. Flags: `--force` (overwrite regular
-  files; a symlinked `SKILL.md` leaf is replaced without it, since the
-  write unlinks first and never touches the destination — but a skill
-  directory whose parent resolves outside `~/.claude/skills` is skipped
-  with or without `--force`), `--dry-run` (preview), `--only
-  <name>` (one skill), `--list` (enumerate bundled skills + exit).
+  files; a symlinked `SKILL.md` leaf is replaced without it, since the new
+  file is moved over the link and never touches its destination — but a skill
+  directory that is a link out of `~/.claude/skills`, to that folder itself or
+  into another bundled skill's is skipped with or without `--force`), `--dry-run` (preview), `--only
+  <name>` (one skill, with the rest of its group if it is in one), `--list` (enumerate bundled skills + exit).
   Each skipped skill is named on stderr as `skipped <name>: …`; the run
   exits `ExitCode.OK` as long as at least one skill remains to install and
   `ExitCode.STATUS_TRANSITION` when the skips leave nothing (the
-  `--only <symlinked name>` case). An unforced regular-file collision
-  still aborts the whole run.
+  `--only <symlinked name>` case). A file clu did not write, or that was
+  edited since, skips its skill or group the same way unless `--force` is
+  given; the message names every file that `--force` would overwrite and every
+  link it would replace.
   Also handles the `--add-claude-md-note` / `--no-claude-md-note` pair
   that appends an idempotent autonomous-loop hint to `~/.claude/CLAUDE.md`.
 - `cmd_install_hook(args)` / `cmd_uninstall_hook(args)` — register or

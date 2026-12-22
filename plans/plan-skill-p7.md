@@ -3,10 +3,12 @@
 Phase p7 publishes the cleaned tree as a new public GitHub repo.
 
 ## Current state
-Current: not started
-Next: build the public root commit and scan it
-Blockers: the operator's go before anything is pushed
-Validation: none yet
+Current: complete. Published 2026-12-21 (local time): https://github.com/smabe/plan-skill, public, MIT; root commit 1d122fe, then f74e62b, which gives one test more time on GitHub's slow Mac. GitHub run 50968875291 passes on Linux and macOS. `dev` ends at 0f60090 with the tree of the root commit and stays local
+Next: none
+Blockers: none
+Validation: 11 suites, 0 failed, on the Mac and in a Debian container; the reviewer also ran them as a normal user on Ubuntu 24.04 and 26.04. The scans of the published commit found no secret, private path or real e-mail address. A clone from GitHub installed all four skills into an empty HOME
+Operator: said go on 2026-12-21 and chose the GitHub noreply address, which is now the checkout's local `user.email`. The checkout is on `main`, `landing.branch` is `main`, and a plain `git push` sends only `main`
+Review: one Claude agent read the workflow, the README and the tracked files; its four minor points are fixed in 0f60090, and those fixes were not reviewed
 
 ## Locked decisions
 - Repository `smabe/plan-skill`, public, MIT (operator, 2026-12-21).

@@ -1,9 +1,29 @@
 {
-  "groups": {},
+  "groups": {
+    "plan-skill": [
+      "plan",
+      "commit",
+      "auto-review",
+      "tdd"
+    ]
+  },
   "skills": {
     "audit-skill": {
       "files": {
         "SKILL.md": "644"
+      }
+    },
+    "auto-review": {
+      "files": {
+        "SKILL.md": "644",
+        "references/review-contract.md": "644",
+        "scripts/peer-review.sh": "755",
+        "scripts/phase-review.py": "755",
+        "scripts/selftest.sh": "755"
+      },
+      "source": {
+        "commit": "1d122fef1e9fc5133a3c6acd56fe39dc63de8fae",
+        "repo": "https://github.com/smabe/plan-skill"
       }
     },
     "brainstorm": {
@@ -31,9 +51,46 @@
         "SKILL.md": "644"
       }
     },
+    "commit": {
+      "files": {
+        "SKILL.md": "644",
+        "scripts/land.sh": "755",
+        "scripts/session-files.py": "755"
+      },
+      "source": {
+        "commit": "1d122fef1e9fc5133a3c6acd56fe39dc63de8fae",
+        "repo": "https://github.com/smabe/plan-skill"
+      }
+    },
     "plan": {
       "files": {
-        "SKILL.md": "644"
+        "SKILL.md": "644",
+        "references/CHECKPOINTS.md": "644",
+        "references/CREATE.md": "644",
+        "references/EXECUTION.md": "644",
+        "references/EXECUTION_BRIEF.md": "644",
+        "references/HISTORICAL_REVIEWER.md": "644",
+        "references/PLAN_TEMPLATES.md": "644",
+        "references/RESEARCH_AND_AUDIT.md": "644",
+        "scripts/plan-check.sh": "755",
+        "scripts/plan-worktree.sh": "755",
+        "scripts/transcript-order.py": "755"
+      },
+      "source": {
+        "commit": "1d122fef1e9fc5133a3c6acd56fe39dc63de8fae",
+        "repo": "https://github.com/smabe/plan-skill"
+      }
+    },
+    "tdd": {
+      "files": {
+        "SKILL.md": "644",
+        "NOTICE.md": "644",
+        "mocking.md": "644",
+        "tests.md": "644"
+      },
+      "source": {
+        "commit": "1d122fef1e9fc5133a3c6acd56fe39dc63de8fae",
+        "repo": "https://github.com/smabe/plan-skill"
       }
     }
   }

@@ -1,5 +1,6 @@
 [build-system]
-requires = ["setuptools>=64"]
+# 77 is the first version that takes `license` as an SPDX expression.
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +8,8 @@ name = "end-of-line"
 version = "0.1.0"
 description = "Plan orchestrator for /plan-skill multi-phase work. Cron-driven, file-state, cold-context workers."
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Abe Awadallah" }]
 dependencies = []
 
@@ -23,13 +26,39 @@ end_of_line = [
     # ships caches and test data that happen to sit in the working tree.
     # BEGIN skill files (scripts/gen_skill_manifest.py writes this from skills_files.json)
     "skills/audit-skill/SKILL.md",
+    "skills/auto-review/SKILL.md",
+    "skills/auto-review/references/review-contract.md",
+    "skills/auto-review/scripts/peer-review.sh",
+    "skills/auto-review/scripts/phase-review.py",
+    "skills/auto-review/scripts/selftest.sh",
     "skills/brainstorm/SKILL.md",
     "skills/clu-monitor/SKILL.md",
     "skills/clu-phase/SKILL.md",
     "skills/clu-plan/SKILL.md",
     "skills/clu-reply/SKILL.md",
+    "skills/commit/SKILL.md",
+    "skills/commit/scripts/land.sh",
+    "skills/commit/scripts/session-files.py",
     "skills/plan/SKILL.md",
+    "skills/plan/references/CHECKPOINTS.md",
+    "skills/plan/references/CREATE.md",
+    "skills/plan/references/EXECUTION.md",
+    "skills/plan/references/EXECUTION_BRIEF.md",
+    "skills/plan/references/HISTORICAL_REVIEWER.md",
+    "skills/plan/references/PLAN_TEMPLATES.md",
+    "skills/plan/references/RESEARCH_AND_AUDIT.md",
+    "skills/plan/scripts/plan-check.sh",
+    "skills/plan/scripts/plan-worktree.sh",
+    "skills/plan/scripts/transcript-order.py",
+    "skills/tdd/SKILL.md",
+    "skills/tdd/NOTICE.md",
+    "skills/tdd/mocking.md",
+    "skills/tdd/tests.md",
     # END skill files
+    # The license and credits of the skills copied from plan-skill, which have to
+    # accompany every copy of them.
+    "skills_licenses/plan-skill/LICENSE",
+    "skills_licenses/plan-skill/NOTICE.md",
     # The list itself. Without it in the wheel clu knows of no skill to install.
     "skills_files.json",
     # Fingerprints of every skill file clu has shipped. Without it in the
@@ -59,7 +88,16 @@ extend-exclude = [
     "experiments",
     "graphify-out",
     "end_of_line.egg-info",
+    # Copied unmodified from plan-skill: a fix made here would be lost at the
+    # next copy.
+    "end_of_line/skills/auto-review",
+    "end_of_line/skills/commit",
+    "end_of_line/skills/plan",
+    "end_of_line/skills/tdd",
 ]
+# The pre-commit hook names the staged files one by one, and ruff checks a file
+# it is given by name even when it is excluded, unless this is set.
+force-exclude = true
 
 [tool.ruff.lint]
 # Conservative starter; widen over time with B (bugbear), SIM (simplify),
@@ -83,6 +121,11 @@ exclude = [
     "experiments",
     "graphify-out",
     "end_of_line.egg-info",
+    # Copied unmodified from plan-skill, like ruff's list above.
+    "end_of_line/skills/auto-review",
+    "end_of_line/skills/commit",
+    "end_of_line/skills/plan",
+    "end_of_line/skills/tdd",
     "**/__pycache__",
     "**/.venv",
 ]

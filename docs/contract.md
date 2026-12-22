@@ -633,6 +633,9 @@ A worker is a fresh process that runs ONE phase. It must:
 
 1. **Read minimally.** The phase plan file at `<phase_plan_file>`. Any prior phases' commit SHAs from the most recent `phase_completed` events for those phases. The blockers for *this* phase that have been answered (treat them as facts).
 2. **Execute the phase plan.** Follow project conventions (TDD, `/review`, `/commit`).
+   A commit made with `/commit` is a plan phase commit and is not landed: that
+   skill otherwise puts work from a linked worktree on main, and the plan
+   reaches main whole, through `clu ship`, not one phase at a time.
    While running, ping the supervisor every ~2 minutes so it knows the worker
    is still alive (default stalled threshold: derived `max(15, lease_ttl//2)`
    — 30 min at the 60-min lease default):

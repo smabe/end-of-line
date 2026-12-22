@@ -39,6 +39,10 @@ def bundled_bytes(name: str) -> bytes:
     return files("end_of_line").joinpath(f"skills/{name}/SKILL.md").read_bytes()
 
 
+def refused(result: skill_sync.RepairResult) -> list[tuple[str, str]]:
+    return [(f.key, reason) for f, reason in result.refused]
+
+
 class SkillHomeTestCase(CluTestCase):
     """A resolved temp `HOME` with an empty `~/.claude/skills/`.
 
@@ -141,6 +145,12 @@ class SkillSyncScanTest(SkillHomeTestCase):
         self.assertEqual(s.content, "unknown")
         self.assertFalse(s.writable)
 
+    def test_placement_broken_when_the_skills_folder_is_a_dangling_link(self):
+        # Not "absent": the link is in the way of an install.
+        (self.skills / "clu-plan").symlink_to(self.elsewhere / "gone")
+
+        self.assertEqual(self._status("clu-plan").placement, "broken")
+
     @skipIf(IS_ROOT, "root reads mode-000 files")
     def test_placement_unreadable_when_the_read_raises(self):
         # Input: a regular file with mode 000. The old check swallowed the
@@ -210,6 +220,9 @@ class SkillSyncScanTest(SkillHomeTestCase):
         s = self._status("clu-phase")
         self.assertEqual(s.target, self.home / ".claude" / "skills" / "clu-phase" / "SKILL.md")
 
+    def test_a_skill_that_is_not_installed_is_nobodys(self):
+        self.assertEqual(skill_sync.operators_own(skill_sync.scan()), set())
+
     def test_scan_writes_nothing(self):
         # Purity: a scan against a home with no ~/.claude must not create one.
         shutil.rmtree(self.skills.parent)
@@ -220,21 +233,6 @@ class SkillSyncScanTest(SkillHomeTestCase):
         s = self._status("clu-phase")
         with self.assertRaises(AttributeError):
             setattr(s, "placement", "file")
-
-    def test_every_bundled_skill_ships_exactly_one_skill_md(self):
-        # Today every bundled skill is one file. Only what `skills_files.json`
-        # lists is packaged and synced, and nothing walks the directory, so a
-        # second file appearing here must fail loudly rather than silently
-        # never being installed.
-        root = Path(str(files("end_of_line").joinpath("skills")))
-        for name in skill_sync.bundled_skills():
-            entries = sorted(p.name for p in (root / name).iterdir())
-            self.assertEqual(
-                entries,
-                ["SKILL.md"],
-                f"bundled skill {name} holds files beyond SKILL.md — a file that "
-                f"skills_files.json does not list would never install",
-            )
 
 
 class ScanNameValidationTest(CluTestCase):
@@ -418,9 +416,6 @@ class InstallRecordTest(CluTestCase):
 class ShippedManifestTest(CluTestCase):
     """`skills_manifest.json` — the fingerprint history that ships in the wheel."""
 
-    def test_manifest_covers_exactly_the_bundled_skills(self):
-        self.assertEqual(sorted(skill_sync.shipped_fingerprints()), sorted(skill_sync.bundled_skills()))
-
     def test_every_skill_has_at_least_one_fingerprint(self):
         # A skill with an empty list is a generation bug, not an empty history:
         # every bundled skill was committed at least once. `audit-skill` has
@@ -435,20 +430,25 @@ class ShippedManifestTest(CluTestCase):
             for h in hashes:
                 self.assertRegex(h, r"^[0-9a-f]{64}$", f"{name}: {h!r}")
 
-    def test_the_current_bundled_version_of_every_skill_is_in_the_manifest(self):
-        # THE currency guard. When a SKILL.md changes and the manifest is not
+    def test_the_current_version_of_every_bundled_file_is_in_the_manifest(self):
+        # THE currency guard. When a skill file changes and the manifest is not
         # regenerated, the version just shipped is in no manifest and every
         # user who installs it reads as foreign — silently, forever. This test
         # is what makes the generator get re-run.
         manifest = skill_sync.shipped_fingerprints()
-        for name in skill_sync.bundled_skills():
-            current = skill_sync.digest(bundled_bytes(name))
-            self.assertIn(
-                current,
-                manifest.get(name, []),
-                f"{name}'s current SKILL.md is absent from skills_manifest.json — "
-                f"run `python3 scripts/gen_skill_manifest.py` and commit the result",
-            )
+        absent = [
+            f"{name}/{path}"
+            for name, paths in skill_sync.load_file_list().items()
+            for path in paths
+            if skill_sync.digest(skill_sync.bundled_bytes(name, path))
+            not in manifest.get(skill_sync.file_key(name, path), [])
+        ]
+        self.assertEqual(
+            absent,
+            [],
+            "absent from skills_manifest.json — run `python3 scripts/gen_skill_manifest.py` "
+            "and commit the result",
+        )
 
 
 @skipIf(not (REPO_ROOT / ".git").exists(), "manifest history needs a git checkout")
@@ -546,6 +546,56 @@ class PackagingTest(CluTestCase):
             ),
             "run `python3 scripts/gen_skill_manifest.py` and commit the result",
         )
+        # The skills copied from plan-skill may only be passed on with these.
+        self.assertEqual(
+            sorted(p for p in patterns if p.startswith("skills_licenses/")),
+            ["skills_licenses/plan-skill/LICENSE", "skills_licenses/plan-skill/NOTICE.md"],
+        )
+        for path in patterns:
+            if path.startswith(("skills/", "skills_licenses/")):
+                self.assertTrue((REPO_ROOT / "end_of_line" / path).is_file(), f"no {path}")
+
+
+class VendoredSkillsTest(CluTestCase):
+    def test_vendored_are_the_copied_skills_and_brainstorm(self):
+        # `brainstorm` is a copy too, of a skill in a private repository, so its
+        # entry has no source to name.
+        listing = json.loads((REPO_ROOT / "end_of_line" / "skills_files.json").read_text())
+        copied = {name for name, entry in listing["skills"].items() if "source" in entry}
+
+        self.assertIn("brainstorm", listing["skills"])
+        self.assertEqual(skill_sync.VENDORED_SKILLS, copied | {"brainstorm"})
+
+
+class TrackedFilesTest(CluTestCase):
+    """The list against what Git tracks: a file that is committed and not
+    listed is never installed, and a script listed without its executable bit is
+    installed as one that cannot run."""
+
+    def test_the_list_has_every_tracked_skill_file_with_its_mode(self):
+        try:
+            tracked = subprocess.run(
+                ["git", "-C", str(REPO_ROOT), "ls-files", "-s", "-z", "end_of_line/skills"],
+                capture_output=True,
+                text=True,
+            )
+        except FileNotFoundError:
+            self.skipTest("needs git")
+        if tracked.returncode or not tracked.stdout:
+            self.skipTest("this copy of the sources is not a Git checkout")
+        in_git = {}
+        for entry in tracked.stdout.rstrip("\0").split("\0"):
+            # `<mode> <blob> <stage>\t<path>`, the mode being 100644 or 100755.
+            meta, _, path = entry.partition("\t")
+            in_git[path.removeprefix("end_of_line/skills/")] = meta.split()[0][-3:]
+
+        listed = {
+            f"{name}/{path}": mode
+            for name, paths in skill_sync.load_file_list().items()
+            for path, mode in paths.items()
+        }
+
+        self.assertEqual(listed, in_git)
 
 
 class GenerateManifestTest(CluTestCase):
@@ -754,11 +804,11 @@ class SkillRepairTest(SkillHomeTestCase):
 
     def test_a_vendored_skill_is_not_excluded_from_the_write_by_name(self):
         # VENDORED_SKILLS is an ownership signal for REPORTING, never a write
-        # guard: `plan` and `brainstorm` are protected by being symlinked, and
-        # a recognized regular-file copy of either is clu's own to refresh.
-        self._install_recognized("plan", b"# a clu-shipped /plan, since superseded\n")
+        # guard: they are protected by being symlinked, and a recognized
+        # regular-file copy of one is clu's own to refresh.
+        self._install_recognized("brainstorm", b"# a clu-shipped copy, since superseded\n")
 
-        self.assertEqual(skill_sync.repair().updated, ["plan"])
+        self.assertEqual(skill_sync.repair().updated, ["brainstorm"])
 
     def test_names_limits_what_repair_touches(self):
         self._install_recognized("clu-reply", b"# stale clu-reply\n")
@@ -779,7 +829,7 @@ class SkillRepairTest(SkillHomeTestCase):
         result = skill_sync.repair()
 
         self.assertEqual(result.updated, [])
-        self.assertEqual(result.refused, [("clu-reply", "foreign")])
+        self.assertEqual(refused(result), [("clu-reply", "foreign")])
         self.assertEqual(target.read_bytes(), body)
 
     def test_symlinked_parent_directory_is_refused_and_the_real_file_untouched(self):
@@ -804,7 +854,7 @@ class SkillRepairTest(SkillHomeTestCase):
         result = skill_sync.repair()
 
         self.assertEqual(result.updated, [])
-        self.assertEqual(result.refused, [("clu-reply", "symlink")])
+        self.assertEqual(refused(result), [("clu-reply", "symlink")])
         self.assertEqual(real.read_bytes(), body)
         # No temp file either: `mkstemp(dir=...)` inside the symlinked parent
         # would already have written into the directory clu is refusing.
@@ -822,7 +872,7 @@ class SkillRepairTest(SkillHomeTestCase):
 
         result = skill_sync.repair()
 
-        self.assertEqual(result.refused, [("clu-reply", "symlink")])
+        self.assertEqual(refused(result), [("clu-reply", "symlink")])
         self.assertEqual(real.read_bytes(), body)
         self.assertTrue(target.is_symlink())
 
@@ -834,7 +884,7 @@ class SkillRepairTest(SkillHomeTestCase):
         result = skill_sync.repair()
 
         self.assertEqual(result.updated, [])
-        self.assertEqual(result.refused, [("clu-reply", "symlink")])
+        self.assertEqual(refused(result), [("clu-reply", "symlink")])
         self.assertTrue(target.is_symlink())
         self.assertFalse(target.exists())
 
@@ -847,7 +897,7 @@ class SkillRepairTest(SkillHomeTestCase):
         result = skill_sync.repair()
 
         self.assertEqual(result.updated, [])
-        self.assertEqual(result.refused, [("clu-reply", "unreadable")])
+        self.assertEqual(refused(result), [("clu-reply", "unreadable")])
 
     def test_a_skill_that_is_not_installed_is_neither_written_nor_reported(self):
         # Repair refreshes what is installed; it is not an installer.
@@ -963,7 +1013,7 @@ class SkillRepairTest(SkillHomeTestCase):
             result = skill_sync.repair(["plan"])
 
         self.assertEqual(result.updated, [])
-        self.assertEqual(result.refused, [("plan/references/A.md", "symlink")])
+        self.assertEqual(refused(result), [("plan/references/A.md", "symlink")])
         self.assertEqual(skill_md.read_bytes(), old)
         self.assertEqual({p.name: p.read_bytes() for p in real_dir.iterdir()}, {"A.md": old})
 
@@ -1151,7 +1201,7 @@ class MultiFileRepairTest(SkillHomeTestCase):
                 except OSError as exc:
                     self.fail(f"repair raised {exc!r}")
 
-                self.assertEqual(result.refused, [("plan/references/CREATE.md", reason)])
+                self.assertEqual(refused(result), [("plan/references/CREATE.md", reason)])
                 self.assertEqual(result.updated, [])
                 self.assertEqual((self.plan / "SKILL.md").read_bytes(), self.OLD)
                 for path, body in outside.items():
@@ -1166,7 +1216,9 @@ class MultiFileRepairTest(SkillHomeTestCase):
 
         result = skill_sync.repair(["plan"])
 
-        self.assertEqual(result.refused, [("plan", "symlink")])
+        self.assertEqual(
+            [o.path for o in skill_sync.obstacles(result.refused)], [self.plan]
+        )
         self.assertEqual([p.name for p in checkout.iterdir()], ["SKILL.md"])
 
     # --- write mechanics --------------------------------------------------
@@ -1266,7 +1318,7 @@ class MultiFileRepairTest(SkillHomeTestCase):
         result = skill_sync.repair(["plan"])
 
         self.assertEqual(result.updated, [])
-        self.assertEqual(result.refused, [("plan/references/OLD.md", "foreign")])
+        self.assertEqual(refused(result), [("plan/references/OLD.md", "foreign")])
         self.assertEqual((self.plan / "SKILL.md").read_bytes(), self.OLD)
         self.assertEqual(dropped.read_bytes(), b"# old, with my notes\n")
 
@@ -1320,7 +1372,7 @@ class GroupRepairTest(SkillHomeTestCase):
 
         result = skill_sync.repair()
 
-        self.assertEqual(result.refused, [("tdd", "foreign")])
+        self.assertEqual(refused(result), [("tdd", "foreign")])
         self.assertEqual(result.updated, [])
         self.assertEqual(self._versions(), before)
 
@@ -1337,7 +1389,7 @@ class GroupRepairTest(SkillHomeTestCase):
 
                 result = skill_sync.repair()
 
-                self.assertEqual(result.refused, [("tdd", "missing")])
+                self.assertEqual(refused(result), [("tdd", "missing")])
                 self.assertEqual(result.updated, [])
                 self.assertEqual(self._versions(), before)
 
@@ -1350,7 +1402,7 @@ class GroupRepairTest(SkillHomeTestCase):
 
         result = skill_sync.repair()
 
-        self.assertEqual(result.refused, [("commit", "foreign")])
+        self.assertEqual(refused(result), [("commit", "foreign")])
 
     @skipIf(IS_ROOT, "root writes into read-only folders")
     def test_a_member_whose_folder_refuses_the_write_leaves_every_member_unchanged(self):

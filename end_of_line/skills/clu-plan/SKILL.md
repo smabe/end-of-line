@@ -17,9 +17,9 @@ replaces an edited copy only when you pass `--force`.
 clu's dispatch contract requires a master plan file with a `## Sessions
 index` markdown table whose rows declare each phase, PLUS one sub-plan
 file per phase. The sub-plan is the worker's brief — what to read, what
-to build, when to call `clu complete`. A `/plan`-style single file
-yields no phases, and the supervisor errors `no Sessions index in
-plans/<slug>.md` at dispatch.
+to build, when to call `clu complete`. A plan written by
+`/plan` has no such table, so it yields no phases, and the supervisor
+errors `no Sessions index in plans/<slug>.md` at dispatch.
 
 This skill produces both: the master AND every sub-plan, in the format
 that workers dispatched via `claude --print '/clu-phase ...'` can act on.
@@ -211,10 +211,10 @@ Dispatch every agent in one message so they run in parallel. **All are
 `subagent_type: "general-purpose"` — never `Explore`**, which omits
 CLAUDE.md and git status with no way to opt back in
 (code.claude.com/docs/en/sub-agents) — every rule research correctness
-depends on. No clu-plan dispatch, research or audit, carries `/plan`'s
-line-start dispatch markers: clu-plan stays invisible to the
-machine-wide plan-dispatch gate by design, and carrying them would
-hard-couple clu authoring to `/plan`'s boilerplate wording.
+depends on. No clu-plan dispatch, research or audit, opens with a
+`Plan agent:` line. A machine may have a guard that checks agents opened
+with that line against `/plan`'s own rules, and the agents here follow
+the rules in this file instead.
 
 **Boilerplate — append to EVERY brief:**
 
@@ -298,7 +298,7 @@ master is shown in Step 4. The worker dispatched after `clu init` will
 read a sub-plan that exists or fail; you can't lazily author them on
 ship.
 
-**Three drafting rules (carried from `/plan`):**
+**Three drafting rules:**
 
 - **Every factual claim is backed by Step 2 findings.** Cite file:line
   / URL+section in the master and sub-plans wherever a claim depends on
@@ -434,11 +434,8 @@ Sessions-index row without explicit operator expansion._
 ```
 
 The `## Sessions index` heading must be byte-exact — case-sensitive,
-single space. The machine-wide plan-draft gate
-(`~/.claude/hooks/plan_draft_gate.py`) matches that exact spelling to
-exempt clu masters from its write-freeze. clu's own parser is
-case-insensitive, so a variant spelling parses fine for clu yet
-silently loses the exemption.
+single space. clu's parser ignores case, but the `/clu-phase` worker is
+told to find its row under this exact heading.
 
 The Sessions index is load-bearing. `parse_sessions_index()` derives
 phase IDs from the sub-plan filename: if the filename is
@@ -847,9 +844,8 @@ heard of the plan.)
 - 🪦 **The probe fleet is REMOVED — do not resurrect it.** The
   stage-zero comparison probe, Step 3b's dry-run prober, and the
   new-mechanism scoped re-probe were removed 2026-08-18 at the
-  operator's direction, in parity with the bundled `/plan` fork: what
-  a rehearsal probe finds (missing Produce items, code shapes that
-  don't compile), the phase's real worker finds and fixes in the same
+  operator's direction: what a rehearsal probe finds (missing Produce
+  items, code shapes that don't compile), the phase's real worker finds and fixes in the same
   dispatch, and a cold worker that hits a genuine surprise has `clu
   block` as its channel back. Do not re-add worktree probe dispatches
   to any step and do not restore them from git history. Design forks
@@ -925,8 +921,8 @@ heard of the plan.)
   step 4). It's the runtime counterpart to plan-time Locked design
   decisions — same master, different author and time. Deliberately NOT a
   separate research file (clu workers already read the master every
-  phase, so a section costs no extra read and `/plan` bans split research
-  files) and NOT plan state (findings are worker-readable prose, not
+  phase, so a section costs no extra read, while a second file is one a
+  worker can miss) and NOT plan state (findings are worker-readable prose, not
   machine coordination). One worktree per plan + sequential phases means
   no intra-plan write contention on the master.
 
@@ -937,7 +933,7 @@ heard of the plan.)
   isn't drafted. There is no `TODO: verify` channel, no placeholder,
   no carve-out. If a claim can't be closed by research, STOP before
   drafting and resolve it with the operator (provide access, run it,
-  or pull it from scope). This is *stricter* than `/plan`: a
+  or pull it from scope). The rule has no exception because a
   cold-context worker reads Locked-decisions paths as settled and has
   no operator to ask — an unverified path ships as wrong dispatch. The
   only things research legitimately can't close are (a) genuine

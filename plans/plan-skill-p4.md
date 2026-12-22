@@ -35,6 +35,15 @@ Validation: none yet
 ## Decisions & findings
 The old text stays only on the private `dev` branch, which p7 never pushes.
 
+Execution, 2026-12-21:
+- Codex was at its usage limit until 23:38, so the review ran as the Claude fallback. No commit-gate record exists for plan-skill, because it is not the coordinating session's repository.
+- Rounds 1 to 3 led to repairs in the new text. The main ones: a finder's and a verifier's prompt contents are listed in full, including the verdict rules and the contract's Design item; candidates merge only when the same rules decide them; angle B keeps deleted tests of behaviour that remains; angle A covers every system the project runs on; the tdd credits name the right source for each section.
+- Parked, older than this change: a fallback round is not told an earlier fallback round's findings; the contract has no item for a repository's written rules; the file on disk can differ from the staged version under review.
+- Round 4 left three minor findings (a false reason in the launcher's header, an unknown effort level read as a target, near-copies in the Reuse angle). They are repaired in p5's commit, so that its review covers them.
+- Final text on four projects with five planted bugs: all found and repaired. `r3-de` stopped for the owner's decision on a design finding, as the rules ask, and filed no record. These runs show that the whole fallback finds such bugs, not that each angle is as strong as before; the bugs for angles D and E resemble the examples in their own text.
+- Committed as plan-skill c4d946b.
+- HealthData's gate accepted a receipt made with a fake Codex. The check with a real Codex review is still open.
+
 ## Failure modes to anticipate
 - Paraphrasing. The comparison covers the replaced passages and `e8791da`, by script and by a reader.
 - Weaker reviews. Compare old and new on the same planted bugs.

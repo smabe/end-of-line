@@ -410,9 +410,10 @@ verify gate, local pipx).
 Shipped plans live at `plans/archive/<slug>/<filename>.md` — one
 directory per master plan, holding both the master and every
 sub-plan file. `_perform_archive` writes here; `cmd_archive` (manual)
-and `auto_archive_rule` (auto-on-merge) both use the same path. The
-`/plan` skill's "ship" mode also writes here when the operator runs
-it manually.
+and `auto_archive_rule` (auto-on-merge) both use the same path. This
+is the layout for plans clu ran. `/plan ship` archives a plan that
+`/plan` ran, and puts its files directly in `plans/archive/` or
+`plans/shipped/`, without a folder per plan; the check it runs afterwards rejects the nested layout.
 
 Why nested-by-slug: a flat archive directory becomes unbrowsable
 once the corpus passes ~50 files. Grouping by master slug keeps

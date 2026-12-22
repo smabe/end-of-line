@@ -28,14 +28,14 @@ The system runs itself: the [halt-bypass feature](https://github.com/smabe/end-o
 git clone https://github.com/smabe/end-of-line.git
 cd end-of-line
 pipx install -e .          # puts `clu` on $PATH via its own venv
-clu install-skill          # copies the 7 bundled skills (/clu-phase + /plan + /clu-plan + /clu-reply + /brainstorm + /clu-monitor + /audit-skill) into ~/.claude/skills/
+clu install-skill          # copies the bundled skills into ~/.claude/skills/
                            # if a skill dir is symlinked out to your own repo, that skill is
                            # skipped and named on stderr; the rest still install
 ```
 
 On macOS, `pip install` is usually blocked by PEP 668 — `pipx` is the path that works without `--break-system-packages`.
 
-`clu install-skill` writes seven bundled skills into `~/.claude/skills/`, one subdirectory per skill. Run it again to update them: a copy clu installed and you never edited is replaced without `--force` (so is a symlinked `SKILL.md`, leaving the symlink's destination untouched). A skill with a file you edited, or that clu did not write, is skipped; pass `--force` to overwrite it. Use `--dry-run` to preview, or `--only <name>` to install just one. A skill *directory* symlinked outside `~/.claude/skills` is skipped with or without `--force` — clu will not write into a checkout you did not name; remove the symlink if you want clu's copy. Each skipped skill is named on stderr and the rest install normally; the run only fails when nothing is left to install (e.g. `--only <name>` on a symlinked skill) or a file cannot be written.
+`clu install-skill` writes the [bundled skills](#working-with-clu) into `~/.claude/skills/`, one subdirectory per skill. Run it again to update them: a copy clu installed and you never edited is replaced without `--force` (so is a symlinked `SKILL.md`, leaving the symlink's destination untouched). A skill with a file you edited, or that clu did not write, is skipped; pass `--force` to overwrite it. Use `--dry-run` to preview, or `--only <name>` to install just one. `/plan`, `/commit`, `/auto-review` and `/tdd` use each other's files, so they are installed, updated and skipped together: if you already have a `/commit` of your own, all four are skipped and the rest install. A skill *directory* symlinked outside `~/.claude/skills` is skipped with or without `--force` — clu will not write into a checkout you did not name; remove the symlink if you want clu's copy. Each skipped skill is named on stderr and the rest install normally; the run only fails when nothing is left to install (e.g. `--only <name>` on a symlinked skill) or a file cannot be written.
 
 After installing the skills, run `/clu-monitor` once in Claude Code to install a `SessionStart` hook. Every fresh session then arms a persistent Monitor on `clu watch --all --operator`, so wedges — stuck tools, blockers, refused gates, stalled claims — stream in live across every registered plan. The same hook also surfaces any **open blockers for the current project** — question, numbered options, and the `clu answer … --blocker` line — so a question raised before this session can be answered in it. Idempotent — re-running prints the current install status. Whether the hook is installed is read from `~/.claude/settings.json` itself, matched on the hook script's basename so a clu that moved is still recognised; the host database records only when it was installed. `clu install-hook --check` reports both without changing anything.
 
@@ -71,15 +71,23 @@ graphify claude install  # CLAUDE.md section + PreToolUse hook to consult the gr
 
 ## Working with clu
 
-`clu install-skill` ships seven skills:
+`clu install-skill` ships two sets. The first is for working with clu:
 
 - **`/clu-phase`** — the worker skill clu's dispatch invokes for each phase. Required for clu to function; you don't run it directly. The dispatch command in `.orchestrator.json` (see [Configure a project](#configure-a-project)) launches Claude with this skill so each phase honors the worker callback contract.
-- **`/plan`** — generic project-agnostic authorship skill. Writes `plans/<slug>.md` on its own for single-phase work, or a master plus one shard per phase when the work is multi-phase; sections are led by Scope contract, Work, and Done criteria, with the phase map in the master. Use this for solo human-authored plans in any project. Does NOT produce the Sessions-index format clu's supervisor needs — for clu-dispatched plans use `/clu-plan`.
 - **`/clu-plan`** — clu-format authorship: produces a master with `## Sessions index` table PLUS one sub-plan file per phase (the worker brief). Use this whenever you intend to dispatch the plan via `clu queue add`. Refuses with a pointer to `/plan` in non-clu projects.
 - **`/clu-reply`** — explicit blocker reply for scripted or disambiguation contexts. Reply on your notify channel (the inbound poller routes it) or reach for `/clu-reply <plan-slug> <answer>` in-session. In-session reply is back without the inbox: the default `SessionStart` hook renders each open blocker's question and numbered options up front and tells the session to answer with `clu answer --project . --plan <slug> --blocker <q-N> <answer>`.
-- **`/brainstorm`** — parallel-persona pre-planning. Launches 3-6 agents (UX, engineer, QA, …) in parallel to analyze a feature from different angles, then consolidates their outputs into a master plan. Useful before `/plan` or `/clu-plan` when the problem space is fuzzy and you'd rather explore than guess.
+- **`/brainstorm`** — parallel-persona pre-planning, a frozen copy of a skill kept elsewhere. Launches 3-6 agents (UX, engineer, QA, …) in parallel to analyze a feature from different angles, then consolidates their outputs into a master plan. Useful before `/plan` or `/clu-plan` when the problem space is fuzzy and you'd rather explore than guess.
 - **`/audit-skill`** — drift audit of a `SKILL.md` against the current code: finds stale counts, renamed commands, and references to things that no longer exist. Advisory — it produces a punch list, never auto-edits.
 - **`/clu-monitor`** — one-shot setup skill that registers a `SessionStart` hook in `~/.claude/settings.json`. Every new session arms a persistent Monitor on clu's event stream and surfaces any open blockers for the project, so walking back to a session always has Claude already aware of what happened. Run once per machine; idempotent by deriving installed-ness from `settings.json` on every ask, so it can't nag you to install a hook you already have.
+
+The plan-skill set comes unmodified from [smabe/plan-skill](https://github.com/smabe/plan-skill), at the commit recorded in `end_of_line/skills_files.json`:
+
+- **`/plan`** — plans, approves, executes and finishes phased work in any project, without clu. Writes `plans/<slug>.md` for single-phase work, or a master plus one shard per phase. Does NOT produce the Sessions-index format clu's supervisor needs — for clu-dispatched plans use `/clu-plan`.
+- **`/commit`** — commits one reviewed change with explicit paths and a written message. `/plan` commits each phase with it.
+- **`/auto-review`** — an independent review of a diff by another model, with a record that `/commit` checks.
+- **`/tdd`** — the test-first method that the agents `/plan` starts follow.
+
+If you installed clu when `/plan` was a single file, that copy keeps working and is not updated until you run `clu install-skill`.
 
 ### Recommended workflow
 
@@ -101,7 +109,7 @@ If you skip the bundled `/clu-plan` and hand-roll a plan, clu's parser needs the
 | phase-a | `<slug>-phase-a.md` | one-line scope | time est |
 | phase-b | `<slug>-phase-b.md` | one-line scope | time est |
 
-Each row points to a sub-plan file in the same `plans/` directory. The bundled `/clu-plan` produces this shape (master + one sub-plan per phase) by default. `/plan` does NOT — it writes a single file with no Sessions-index table and is the right choice only for solo human-driven projects you don't intend to dispatch through clu.
+Each row points to a sub-plan file in the same `plans/` directory. The bundled `/clu-plan` produces this shape (master + one sub-plan per phase) by default. `/plan` does NOT — its plans have no Sessions-index table, and it is the right choice only for solo human-driven projects you don't intend to dispatch through clu.
 
 ## Configure a project
 
@@ -258,7 +266,7 @@ Workers can also chain a follow-up plan into the project queue mid-phase via `cl
 | `clu attest --project P --plan S --phase X --token T --simplify` | Stamp `current_claim.attestations.simplify` against the current worktree HEAD. Required before `clu complete` when the simplify gate fires (diff exceeds threshold). Additional flavors land on `--<name>` |
 | `clu archive --project P --plan S` | Post-ship cleanup: removes the clu-managed worktree + branch (when reachable from origin) AND `git mv plans/<slug>*.md plans/archive/<slug>/` + commits the rename atomically. Idempotent on the file-move step |
 | `clu migrate-archive --project P [--dry-run]` | One-shot migration helper for projects on the old flat `plans/shipped/` layout — moves each shipped plan into `plans/archive/<master-slug>/`, committing one rename per master |
-| `clu install-skill [--force] [--dry-run] [--only <name>] [--list]` | (Re-)install the 7 bundled skills (`/clu-phase` + `/plan` + `/clu-plan` + `/clu-reply` + `/brainstorm` + `/clu-monitor` + `/audit-skill`) into `~/.claude/skills/`. `--only <name>` installs one; a copy clu installed is updated as is, and `--force` is only needed to overwrite a file you edited or clu did not write; a skill directory symlinked outside `~/.claude/skills` is skipped either way; skips are named on stderr, with the run failing only when they leave nothing to install or a file cannot be written; `--list` enumerates bundled skills and exits |
+| `clu install-skill [--force] [--dry-run] [--only <name>] [--list]` | (Re-)install the bundled skills into `~/.claude/skills/`. `--only <name>` installs one, with the rest of its set if it is in one; a copy clu installed is updated as is, and `--force` is only needed to overwrite a file you edited or clu did not write; a skill directory symlinked outside `~/.claude/skills` is skipped either way; skips are named on stderr, with the run failing only when they leave nothing to install or a file cannot be written; `--list` enumerates bundled skills and exits |
 | `clu install-hook [--inbox] [--check]` / `clu uninstall-hook` | Register or remove the `SessionStart` hook in `~/.claude/settings.json` that arms the operator dashboard. `--inbox` additionally wires the retired `UserPromptSubmit` inbox surface. `--check` reports which clu hooks `settings.json` installs and when each was recorded, writing nothing. Entries are matched by the hook script's basename, so a reinstalled clu recognises its own hook instead of appending a duplicate. `/clu-monitor` is the user-facing wrapper |
 | `clu doctor --project P` | Smoke-test what a worker subprocess sees (PATH + resolved binary locations, channel handles, coolant integration). No state writes |
 | `clu notify-test --project P` | Fire a test notification through every configured channel; reports per-channel send status. Smoke-test after credential setup |
@@ -290,7 +298,8 @@ Sketch of the state document `clu state dump` prints — the projection of the
 
 ```
 end_of_line/          # the package (cli, supervisor, db, plan_store, state, notify, dispatch, …)
-end_of_line/skills/   # bundled skills (/clu-phase worker, /plan + /clu-plan authorship, /brainstorm pre-planning, /clu-monitor in-session signaling) installed via `clu install-skill`
+end_of_line/skills/   # bundled skills, installed via `clu install-skill`; plan, commit, auto-review and tdd are copies, edited in plan-skill
+end_of_line/skills_licenses/ # license and credits of those copies
 end_of_line/hooks/    # bundled SessionStart hook (arms the operator dashboard) + the retired inbox-surface script
 tests/                # unittest suite
 plans/                # active plan files (dogfooded — this repo uses clu on itself)
@@ -321,6 +330,10 @@ The hook is wired through the project-local extension point of a personal `pre-c
 printf '#!/usr/bin/env bash\nexec ./.githooks/pre-commit-local\n' > .git/hooks/pre-commit
 chmod +x .git/hooks/pre-commit
 ```
+
+## License
+
+[MIT](LICENSE). The `/plan`, `/commit`, `/auto-review` and `/tdd` skills come from [plan-skill](https://github.com/smabe/plan-skill), also MIT; its license and credits are in [`end_of_line/skills_licenses/plan-skill/`](end_of_line/skills_licenses/plan-skill/), and `/tdd` carries the notices of the two projects it adapts in its own folder.
 
 ## Naming
 
