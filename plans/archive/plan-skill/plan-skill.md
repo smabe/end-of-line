@@ -4,9 +4,9 @@
 **Approval: APPROVED 2026-12-21**
 Approval provenance: operator, "Approved pending the audit", given to the question whether they approve and whether to start once the audit is clean. The audit closed clean the same day, and no repair changed what was approved.
 **Authored at: 97a1ed577e76d7c2b21779024f2221f26ae5018a**
-Current: p1 (5df1e6b), p2 (plan-skill 3a517c0) and p3 (plan-skill aef4d8f) committed; p8 (16ba127) and p4 (plan-skill c4d946b) committed, with one check of p4 open: a real Codex receipt in HealthData's gate; p5 committed (plan-skill 0e20957)
+Current: shipped 2026-12-22 on the operator's word ("merge it for me and ship the plan")
 Read: `plans/plan-skill-p10.md`
-Next: the operator merges https://github.com/smabe/end-of-line/pull/125, then decides whether to ship the plan. All eleven phases are built: p9 (86cbff0), p10 (307d449, proven on GitHub on 2026-12-22) and p11 (057f45d) in end-of-line, p6 in abe-skills (aa35e6f, not pushed), and p7 published
+Next: none. Commits: end-of-line p1 5df1e6b, p8 16ba127, p9 86cbff0, p10 307d449, p11 057f45d, and the first refresh, ccea374; plan-skill p2 to p5 (3a517c0, aef4d8f, c4d946b, 0e20957, on the local branch `dev`) and p7 on `main`; abe-skills p6 aa35e6f, on its local main and not pushed. Not checked: a real restart of the Mac, and the two Codex checks the operator waived
 Blockers: none
 Operator, 2026-12-22: names of the operator's other projects and plans stay out of this public repository, and a plan lives in the project that creates it, never in plan-skill. The unpushed commits were rewritten for this before the push.
 Validation: per phase, in each shard
@@ -162,6 +162,7 @@ Anyone can install the operator's planning workflow from a public MIT repo, plan
 - Plans left without a session after a restart are reported at the next login, with nothing polling (p11).
 
 ## Parking lot
+At ship, 2026-12-22: every item below that is still open is kept here. None was filed as an issue, because the operator was not yet asked. The third is closed: p9 edited that file.
 - `scripts/canary.sh` clones with depth 1, so three manifest tests fail, and nothing schedules it. Adjacent; report to the operator.
 - `clu init` accepts a plan with no Sessions index, and each tick then fails silently. Adjacent; p11 avoids it by staying out of the registry.
 - `/clu-plan` cites `~/.claude/hooks/plan_draft_gate.py`, which does not exist. p9 edits that file and may fix it.

@@ -3,8 +3,8 @@
 Phase p10 makes a push to plan-skill's main open a pull request in end-of-line that updates clu's copy, with the test result in it.
 
 ## Current state
-Current: complete, except that the operator has not yet merged the first pull request. End-of-line's main was pushed at 057f45d and plan-skill's at 0b6d630 (`notify-clu.yml`), cfb8a2c and dd3206c (the two real changes)
-Next: the operator reviews and merges https://github.com/smabe/end-of-line/pull/125
+Current: complete; the first pull request, #125, was merged on 2026-12-22 as ccea374. End-of-line's main was pushed at 057f45d and plan-skill's at 0b6d630 (`notify-clu.yml`), cfb8a2c and dd3206c (the two real changes)
+Next: none
 Blockers: none
 Operator, 2026-12-21: "let's go with the automated sync when ready", then told which pushes that covers: end-of-line's local commits of this plan with this phase, and in plan-skill the `notify-clu.yml` commit and two small real changes
 Validation: 2675 tests pass on macOS (Python 3.14 and 3.11) and in a Linux container (3.11); basedpyright, ruff, actionlint and the manifest check pass. The workflow's own scripts ran in a Linux container against local copies and a stand-in for `gh`. The script run by hand on macOS gave the same Git tree. Codex approved after two rounds
