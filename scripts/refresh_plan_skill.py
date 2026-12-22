@@ -14,7 +14,7 @@ is where the files really come from. Nothing of plan-skill is executed.
 When clu already has every file, nothing changes, the recorded commit included:
 it is the last commit clu took something from, not the newest one.
 
-`.github/workflows/refresh-plan-skill.yml` runs this and opens a pull request.
+`.github/workflows/refresh-plan-skill.yml` runs this, checks the result and commits it.
 By hand, on a clean tree, it does the same:
 
     python3 scripts/refresh_plan_skill.py ~/projects/plan-skill

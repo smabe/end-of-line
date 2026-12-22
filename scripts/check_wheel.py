@@ -11,8 +11,8 @@ The wheel is built from what Git has staged, which is what a commit would hold;
 run `git add` first. pip downloads setuptools, so this needs the network, which
 is why it is not part of the test suite.
 
-`.github/workflows/refresh-plan-skill.yml` puts the printed list into the
-description of its pull request.
+`.github/workflows/refresh-plan-skill.yml` runs this, and shows the printed
+list in the pull request it opens when a check fails.
 
 Usage: python3 scripts/check_wheel.py
 """

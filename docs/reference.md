@@ -1906,7 +1906,7 @@ The `plan-skill` group (`plan`, `commit`, `auto-review`, `tdd`) is copied
 unmodified from <https://github.com/smabe/plan-skill> at that commit, without
 its evals and test fixtures. Change those files there, not here: an edit here is
 lost at the next copy. `scripts/refresh_plan_skill.py` makes that copy and this
-part of the list, normally from a workflow that opens a pull request; see
+part of the list, normally from a workflow that commits the result; see
 "Refreshing the plan-skill set" in [`operations.md`](operations.md). ruff and basedpyright skip the four folders for the same
 reason. The repository's LICENSE and NOTICE.md are in
 `end_of_line/skills_licenses/plan-skill/` and have to stay in the wheel. No

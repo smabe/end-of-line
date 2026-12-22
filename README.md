@@ -80,7 +80,7 @@ graphify claude install  # CLAUDE.md section + PreToolUse hook to consult the gr
 - **`/audit-skill`** — drift audit of a `SKILL.md` against the current code: finds stale counts, renamed commands, and references to things that no longer exist. Advisory — it produces a punch list, never auto-edits.
 - **`/clu-monitor`** — one-shot setup skill that registers a `SessionStart` hook in `~/.claude/settings.json`. Every new session arms a persistent Monitor on clu's event stream and surfaces any open blockers for the project, so walking back to a session always has Claude already aware of what happened. Run once per machine; idempotent by deriving installed-ness from `settings.json` on every ask, so it can't nag you to install a hook you already have.
 
-The plan-skill set comes unmodified from [smabe/plan-skill](https://github.com/smabe/plan-skill), at the commit recorded in `end_of_line/skills_files.json`. When plan-skill's main changes, a workflow here [opens a pull request](docs/operations.md#refreshing-the-plan-skill-set) with the new files:
+The plan-skill set comes unmodified from [smabe/plan-skill](https://github.com/smabe/plan-skill), at the commit recorded in `end_of_line/skills_files.json`. When plan-skill's main changes, a workflow here [checks the new files and commits them](docs/operations.md#refreshing-the-plan-skill-set):
 
 - **`/plan`** — plans, approves, executes and finishes phased work in any project, without clu. Writes `plans/<slug>.md` for single-phase work, or a master plus one shard per phase. Does NOT produce the Sessions-index format clu's supervisor needs — for clu-dispatched plans use `/clu-plan`.
 - **`/commit`** — commits one reviewed change with explicit paths and a written message. `/plan` commits each phase with it.
@@ -305,7 +305,7 @@ end_of_line/skills/   # bundled skills, installed via `clu install-skill`; plan,
 end_of_line/skills_licenses/ # license and credits of those copies
 end_of_line/hooks/    # bundled SessionStart hook (arms the operator dashboard) + the retired inbox-surface script
 scripts/              # maintenance: refresh the plan-skill copies, regenerate the skill manifest, check the wheel, parallel tests, canary
-.github/workflows/    # opens the pull request that refreshes the plan-skill copies
+.github/workflows/    # refreshes the plan-skill copies when plan-skill changes
 tests/                # unittest suite
 plans/                # active plan files (dogfooded — this repo uses clu on itself)
 plans/archive/<slug>/ # shipped plans, nested by master slug — receipts that the system runs on itself

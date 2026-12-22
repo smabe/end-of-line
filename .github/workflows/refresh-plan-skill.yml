@@ -1,5 +1,6 @@
-# Brings clu's copy of the plan-skill set up to plan-skill's main, checks the
-# result, and opens or updates one pull request with it. It never merges.
+# Brings clu's copy of the plan-skill set up to plan-skill's main and checks the
+# result. When every check passes, it commits the result to main. Otherwise main
+# stays as it is and one pull request shows what failed.
 #
 # plan-skill starts this when its main changes (.github/workflows/notify-clu.yml
 # there); the button in the Actions tab does the same by hand. How it works, the
@@ -27,7 +28,7 @@ on:
 
 permissions: {}
 
-# One at a time, and never cut off between the push and the pull request. GitHub
+# One at a time, and never cut off between a push and the pull request. GitHub
 # keeps only the newest waiting run and cancels the others, which loses nothing:
 # each run takes what is newest on both sides when it starts.
 concurrency:
@@ -130,7 +131,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # From here on a failure ends up in the pull request, not here. When this
+      # From here on a failure leads to a pull request instead of a commit on main. When this
       # step fails, so do the checks that need what it installs.
       - name: Install the package and the pinned tools
         if: steps.refresh.outputs.changed == 'true'
@@ -186,6 +187,7 @@ jobs:
       pull-requests: write
     env:
       BRANCH: refresh-plan-skill
+      BASE: ${{ needs.check.outputs.base }}
       OLD: ${{ needs.check.outputs.old }}
       NEW: ${{ needs.check.outputs.new }}
       CHANGED: ${{ needs.check.outputs.changed }}
@@ -232,11 +234,12 @@ jobs:
 
           Under the hood: written by scripts/refresh_plan_skill.py.
 
-          Tests: the results are in the pull request.
+          Tests: ruff, basedpyright, the test suite and the wheel check; results in
+          $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
           MESSAGE
           git commit --quiet --file "$RUNNER_TEMP/message"
 
-      - name: Open or update the pull request
+      - name: Put it on main, or in a pull request
         env:
           GH_TOKEN: ${{ github.token }}
           RUFF: ${{ needs.check.outputs.ruff }}
@@ -252,15 +255,32 @@ jobs:
           number=$(gh api --method GET "$pulls" -f state=open -f base=main \
             -f head="$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq '.[0].number // empty')
 
-          if [ "$CHANGED" != true ]; then
-            echo "clu's main already has every file of plan-skill $NEW."
+          push() { # what git push takes after the repository
+            git -c credential.helper= -c credential.helper='!gh auth git-credential' \
+              push --quiet "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$@"
+          }
+          main_is_current() {
+            echo "clu's main has every file of plan-skill $NEW."
             if [ -z "$number" ]; then exit 0; fi
             # Merging it would now take clu away from plan-skill's main.
-            printf '%s\n' "**Nothing is left to merge here; close this pull request.** clu's main already has every file of plan-skill [\`${NEW:0:7}\`]($upstream/commit/$NEW)." \
-              "" "Found by [this run]($run_url). The next change of a shipped file updates this pull request." >"$body"
-            gh pr ready "$number" --undo --repo "$GITHUB_REPOSITORY"
-            gh api --method PATCH "$pulls/$number" -F body=@"$body" --jq .html_url
+            printf '%s\n' "Closed: clu's main has every file of plan-skill [\`${NEW:0:7}\`]($upstream/commit/$NEW), put there or found there by [this run]($run_url)." >"$body"
+            gh api --method PATCH "$pulls/$number" -f state=closed -F body=@"$body" --jq .html_url
             exit 0
+          }
+
+          if [ "$CHANGED" != true ]; then main_is_current; fi
+
+          moved=false
+          if [ "$RUFF $TYPES $TESTS $WHEEL" = "success success success success" ]; then
+            # Not forced: when main moved during the checks, they say nothing about
+            # the two together, and Git refuses the push.
+            if push HEAD:refs/heads/main; then main_is_current; fi
+            now=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+            if [ "$now" = "$BASE" ]; then
+              echo "::error::Every check passed, but GitHub refused the push to main, which has not moved. Its message is above."
+              exit 1
+            fi
+            moved=true
           fi
 
           failed=0
@@ -283,7 +303,11 @@ jobs:
             row "Wheel: holds the listed skill files, and its \`clu install-skill\` installs them" "$WHEEL"
             echo
             if [ "$failed" -gt 0 ]; then
-              echo "**A check failed, so this is a draft.**"
+              echo "**A check failed, so this is a draft and main was left as it is.**"
+              echo
+            fi
+            if [ "$moved" = true ]; then
+              echo "**main moved while the checks ran, so this was not put there.** Start the workflow again to check it with the new main, or merge this."
               echo
             fi
             echo "The checks ran in [this run]($run_url), before this pull request was updated."
@@ -306,8 +330,7 @@ jobs:
           if [ -n "$number" ] && [ "$draft" = true ]; then
             gh pr ready "$number" --undo --repo "$GITHUB_REPOSITORY"
           fi
-          git -c credential.helper= -c credential.helper='!gh auth git-credential' \
-            push --quiet --force "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "HEAD:refs/heads/$BRANCH"
+          push --force "HEAD:refs/heads/$BRANCH"
           if [ -n "$number" ]; then
             gh api --method PATCH "$pulls/$number" -f title="$title" -F body=@"$body" --jq .html_url
             if [ "$draft" = false ]; then
@@ -320,6 +343,10 @@ jobs:
           fi
 
           if [ "$failed" -gt 0 ]; then
-            echo "::error::$failed of the checks failed; the pull request is a draft."
+            echo "::error::$failed of the checks failed; main was left as it is, and the pull request is a draft."
+            exit 1
+          fi
+          if [ "$moved" = true ]; then
+            echo "::error::main moved while the checks ran, so the refresh is in the pull request and not on main. Start this workflow again, or merge it."
             exit 1
           fi

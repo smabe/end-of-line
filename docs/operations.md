@@ -1215,8 +1215,8 @@ this is what runs where:
   for the merge gate. This uses whatever `basedpyright` is on the dispatch
   PATH — keep it matched to the pin (below).
 - **Refresh workflow** (`.github/workflows/refresh-plan-skill.yml`): installs
-  the `dev` extra like the canary, on Linux with Python 3.11, and reports the
-  result in its pull request.
+  the `dev` extra like the canary, on Linux with Python 3.11, and changes main
+  only when it passes.
 - **Local development**: the recommended pipx install floats unless you
   match it by hand. After any pin bump:
   `pipx install basedpyright==1.39.7 --force`. Skew between local and
@@ -1230,23 +1230,25 @@ alone exit 0. So bare `basedpyright` is a valid hard-gate command.
 
 `/plan`, `/commit`, `/auto-review` and `/tdd` are copies, edited only in
 [plan-skill](https://github.com/smabe/plan-skill). A push to its main starts
-`.github/workflows/refresh-plan-skill.yml` here, which opens one pull request
-from the branch `refresh-plan-skill`, or updates the one that is open. It never
-merges. The description links to what changed in plan-skill and has the result of
-each check: ruff, basedpyright, the test suite, and a wheel that is built,
-installed, and asked to install its skills. If a check failed, the pull request
-is a draft and the run is red.
+`.github/workflows/refresh-plan-skill.yml` here. It copies the new files and runs
+ruff, basedpyright, the test suite, and a check of the wheel, which is built,
+installed, and asked to install its skills.
 
-Every run rebuilds the branch from this repository's main and the newest commit
-of plan-skill's main, and replaces what was there. So do not commit to that
-branch: correct the skill in plan-skill, or clu on main, and let it run again. A
-push that changes no shipped file and no notice opens nothing, and the commit
-recorded in `end_of_line/skills_files.json` stays the last one clu took a file
-from.
+- **Every check passes:** it commits the copy to main, and nobody has to do
+  anything. Your own checkout is then behind, so pull before you push.
+- **A check fails:** main stays as it is. The run is red, and a draft pull request
+  from the branch `refresh-plan-skill` shows which check failed. Correct the skill
+  in plan-skill, or clu on main. A push to plan-skill starts the next run; after a
+  correction here, start it by hand. The first run that passes closes the pull
+  request.
+- **main moved while the checks ran:** they say nothing about the new main, so the
+  run is red and the copy goes into a pull request that is not a draft. Start the
+  workflow again, or merge it.
 
-GitHub does not start other workflows for a pull request made with the workflow's
-own token until a person approves them, which is why the checks run before the
-pull request is updated and are reported in its description.
+Only one such pull request is open at a time, and every run rebuilds its branch, so
+a commit added to that branch is lost. A push to plan-skill that changes no
+shipped file and no notice changes nothing here, and the commit recorded in
+`end_of_line/skills_files.json` stays the last one clu took a file from.
 
 ### What it needs on GitHub
 
@@ -1258,8 +1260,10 @@ pull request is updated and are reported in its description.
   `notify clu` in plan-skill's Actions tab fails and says so; store a new token
   under the same name and re-run it.
 - **Here**, Settings, Actions, General, Workflow permissions: "Allow GitHub
-  Actions to create and approve pull requests". Without it the run pushes the
-  branch and then fails with a message that names this setting. Start the
+  Actions to create and approve pull requests". It is needed only when a check
+  fails or main moved. Without it the run then pushes the branch and fails with a
+  message that names this setting. A rule that protects main would have to let
+  GitHub Actions push to it; there is none today. Start the
   workflow again after changing it; "Re-run failed jobs" is refused, because the
   stored result may be older than the branch.
 
