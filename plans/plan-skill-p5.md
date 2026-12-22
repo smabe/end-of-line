@@ -3,7 +3,8 @@
 Phase p5 lets `plan-worktree.sh` create the worktree, start the execution session with `claude --bg`, report how any plan's session is doing, start a stopped one again, and clean up, on a machine without Orca.
 
 ## Current state
-Current: not started
+Current: in progress, dispatched 2026-12-21
+Validated at: plan-skill aef4d8f
 Next: write the failing tests with a fake `claude`. Audit note: a new session first reads `idle` for about 0.2 s, before its first `busy`
 Blockers: the operator runs `claude` once in `~/projects/plan-skill` and accepts the trust prompt, for the real-session check only
 Validation: planning and audit probes listed under Decisions & findings
@@ -36,7 +37,7 @@ Validation: planning and audit probes listed under Decisions & findings
 - Permission mode is the user's default unless `plan-worktree.permission-mode` is set. The skill never chooses bypass.
 
 ## Entry conditions
-- p3 committed; its settings exist. Work on `dev`; nothing is pushed.
+- p3 committed; its settings exist. `plan-worktree.root` is stored as a real path, because `find` compares it with Git's list. README's "Optional: Orca" section and its worktree answer describe p3's behaviour and need updating here. Work on `dev`; nothing is pushed.
 - In a worktree the user made, a background session is told to ask before committing. The execution instructions must say that approving the plan authorizes its phase commits on the plan's branch. Landing waits for the ship answer.
 - `claude --bg` is a research preview. Use only the documented JSON fields, and treat unreadable output as `undelivered`, or as "unknown" in `status`, never as `stopped`.
 - Until p6, `/plan` on this machine is still the abe-skills copy, even in a project that has its own. This phase therefore proves the helper with a harmless prompt; p6 proves the whole flow.

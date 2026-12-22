@@ -1,17 +1,17 @@
 """Tests for `clu install-skill` — copies bundled skills into
 ~/.claude/skills/<name>/SKILL.md.
 
-Default installs every skill in `BUNDLED_SKILLS`. `--only <name>`
+Default installs every skill in `skills_files.json`. `--only <name>`
 installs one. `--force` overrides the no-clobber-non-symlink safety — but
 not the escape check, which fires whichever way the flag is set when the
-write would land outside `~/.claude/skills`. An escaping skill is SKIPPED
-and named on stderr; the run installs everything else and only aborts when
-the skips leave nothing to install.
+write would land outside `~/.claude/skills`. A skill that escapes, or holds a
+file clu does not recognize, is SKIPPED and named on stderr; the run installs
+everything else and only aborts when the skips leave nothing to install.
 
 HOME is redirected per-test so we never write to the real ~/.claude.
 
 Setup builds per-skill `self.targets[name]` paths and
-`self.bundled_bytes[name]` bodies driven by `BUNDLED_SKILLS` so adding
+`self.bundled_bytes[name]` bodies driven by `skills_files.json` so adding
 a new bundled skill auto-extends coverage without editing each test.
 """
 
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -30,11 +31,13 @@ from end_of_line import skill_sync
 from end_of_line.cli import (
     _CLU_NOTE_END,
     _CLU_NOTE_START,
-    BUNDLED_SKILLS,
     ExitCode,
     main,
 )
 from tests import isolate_registry
+from tests.skill_bundle import FixtureBundle, SkillFiles
+
+IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 
 
 class InstallSkillTestBase(unittest.TestCase):
@@ -52,13 +55,13 @@ class InstallSkillTestBase(unittest.TestCase):
         isolate_registry(self, Path(self.tmp.name) / "xdg", home=self.home)
         self.targets: dict[str, Path] = {
             name: self.home / ".claude" / "skills" / name / "SKILL.md"
-            for name in BUNDLED_SKILLS
+            for name in skill_sync.bundled_skills()
         }
         self.bundled_bytes_by_name: dict[str, bytes] = {
             name: files("end_of_line")
             .joinpath(f"skills/{name}/SKILL.md")
             .read_bytes()
-            for name in BUNDLED_SKILLS
+            for name in skill_sync.bundled_skills()
         }
         # Backward-compat aliases used by tests targeting specific skills.
         self.target = self.targets["clu-phase"]
@@ -112,7 +115,7 @@ class FreshInstallTests(InstallSkillTestBase):
 class OnlyFlagTests(InstallSkillTestBase):
     def test_only_each_bundled_skill_isolates_install(self):
         """Per-skill: `--only X` installs X and no other bundled skill."""
-        for name in BUNDLED_SKILLS:
+        for name in skill_sync.bundled_skills():
             with self.subTest(skill=name):
                 # Re-isolate HOME and the XDG base per subTest so neither a
                 # prior install nor its provenance record leaks forward.
@@ -126,7 +129,7 @@ class OnlyFlagTests(InstallSkillTestBase):
                 ):
                     targets = {
                         n: home / ".claude" / "skills" / n / "SKILL.md"
-                        for n in BUNDLED_SKILLS
+                        for n in skill_sync.bundled_skills()
                     }
                     out_buf, err_buf = io.StringIO(), io.StringIO()
                     with redirect_stdout(out_buf), redirect_stderr(err_buf):
@@ -149,7 +152,7 @@ class OnlyFlagTests(InstallSkillTestBase):
         for target in self.targets.values():
             self.assertFalse(target.exists())
         # Message must list every valid name so the operator can self-correct.
-        for name in BUNDLED_SKILLS:
+        for name in skill_sync.bundled_skills():
             self.assertIn(name, err, f"{name} missing from error message")
         self.assertIn("banana", err)
 
@@ -161,8 +164,9 @@ class ExistingTargetTests(InstallSkillTestBase):
         self.target.write_bytes(b"old contents\n")
 
     def test_refuses_without_force(self):
-        rc, _, err = self._run()
+        rc, _, err = self._run("--only", "clu-phase")
         self.assertEqual(rc, int(ExitCode.STATUS_TRANSITION))
+        self.assertIn("nothing to install", err)
         self.assertEqual(self.target.read_bytes(), b"old contents\n")
         self.assertIn("--force", err)
 
@@ -171,16 +175,16 @@ class ExistingTargetTests(InstallSkillTestBase):
         self.assertEqual(rc, int(ExitCode.OK))
         self.assertEqual(self.target.read_bytes(), self.bundled_bytes)
 
-    def test_refusal_is_atomic_other_skills_not_installed(self):
-        # clu-phase target is a regular file → refuse. Other targets are
-        # fresh → would install, but abort-all means they MUST NOT install.
-        others = {n: t for n, t in self.targets.items() if n != "clu-phase"}
-        for name, target in others.items():
-            self.assertFalse(target.exists(), f"{name} pre-state leaked")
-        rc, _, _ = self._run()
-        self.assertEqual(rc, int(ExitCode.STATUS_TRANSITION))
-        for name, target in others.items():
-            self.assertFalse(target.exists(), f"{name} installed despite abort")
+    def test_a_foreign_file_skips_its_skill_by_name_and_the_rest_install(self):
+        # One file somebody else wrote used to stop the whole run, so a user
+        # with their own copy of one skill could install none of clu's.
+        rc, _, err = self._run()
+        self.assertEqual(rc, int(ExitCode.OK))
+        self.assertIn("skipped clu-phase", err)
+        self.assertEqual(self.target.read_bytes(), b"old contents\n")
+        for name, target in self.targets.items():
+            if name != "clu-phase":
+                self.assertTrue(target.exists(), f"{name} not installed")
 
 
 class SymlinkTargetTests(InstallSkillTestBase):
@@ -519,7 +523,7 @@ class ListFlagTests(InstallSkillTestBase):
         rc, out, _ = self._run("--list")
         self.assertEqual(rc, int(ExitCode.OK))
         self.assertIn("Bundled skills", out)
-        for name in BUNDLED_SKILLS:
+        for name in skill_sync.bundled_skills():
             target = self.home / ".claude" / "skills" / name / "SKILL.md"
             # Each name must appear on the same line as its target path.
             lines = [ln for ln in out.splitlines() if name in ln]
@@ -564,10 +568,6 @@ class DryRunTests(InstallSkillTestBase):
         self.assertIn("overwrite", out.lower())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ProvenanceRecordTests(InstallSkillTestBase):
     """install-skill records the bytes it wrote, so a later scan recognizes them.
 
@@ -590,7 +590,7 @@ class ProvenanceRecordTests(InstallSkillTestBase):
     def test_default_install_records_every_skill(self):
         rc, _, _ = self._run()
         self.assertEqual(rc, int(ExitCode.OK))
-        self.assertEqual(sorted(skill_sync.installed_record()), sorted(BUNDLED_SKILLS))
+        self.assertEqual(sorted(skill_sync.installed_record()), sorted(skill_sync.bundled_skills()))
 
     def test_a_recorded_install_scans_as_recognized_and_in_sync(self):
         self._run("--only", "clu-reply")
@@ -603,14 +603,15 @@ class ProvenanceRecordTests(InstallSkillTestBase):
         self.assertEqual(rc, int(ExitCode.OK))
         self.assertEqual(skill_sync.installed_record(), {})
 
-    def test_a_refused_install_records_nothing(self):
-        # The pre-flight refusal is all-or-nothing; the record must not claim
-        # bytes that were never written.
+    def test_a_skipped_skill_is_not_recorded(self):
+        # The record must not claim bytes that were never written.
         self.targets["clu-phase"].parent.mkdir(parents=True)
         self.targets["clu-phase"].write_bytes(b"someone else's file\n")
         rc, _, _ = self._run()
-        self.assertEqual(rc, int(ExitCode.STATUS_TRANSITION))
-        self.assertEqual(skill_sync.installed_record(), {})
+        self.assertEqual(rc, int(ExitCode.OK))
+        self.assertEqual(
+            sorted(skill_sync.installed_record()), sorted(self.targets.keys() - {"clu-phase"})
+        )
 
     def test_force_overwrite_updates_the_record_to_the_new_bytes(self):
         self.targets["clu-reply"].parent.mkdir(parents=True)
@@ -624,3 +625,229 @@ class ProvenanceRecordTests(InstallSkillTestBase):
             skill_sync.installed_record()["clu-reply"],
             skill_sync.digest(self.bundled_bytes_by_name["clu-reply"]),
         )
+
+
+class MultiFileInstallTests(InstallSkillTestBase):
+    """install-skill over skills made of several files, and over groups."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.bundle = FixtureBundle(self, Path(self.tmp.name) / "bundle")
+        self.skills = self.home / ".claude" / "skills"
+
+    def _ship(self, version: str, **extra: SkillFiles) -> None:
+        """`plan` is a folder, `solo` a single file; `extra` adds or replaces."""
+        self.bundle.ship(
+            {
+                "plan": {
+                    "SKILL.md": f"# plan {version}\n".encode(),
+                    "references/CREATE.md": f"# create {version}\n".encode(),
+                    "scripts/check.sh": (f"# check {version}\n".encode(), "755"),
+                },
+                "solo": {"SKILL.md": f"# solo {version}\n".encode()},
+                **extra,
+            }
+        )
+
+    def _installed(self) -> dict[str, bytes]:
+        return {
+            p.relative_to(self.skills).as_posix(): p.read_bytes()
+            for p in self.skills.rglob("*")
+            if p.is_file()
+        }
+
+    def test_an_unedited_copy_clu_shipped_is_replaced_without_force(self):
+        self._ship("old")
+        target = self.skills / "solo" / "SKILL.md"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"# solo old\n")
+        self._ship("new")
+
+        rc, _, err = self._run("--only", "solo")
+
+        self.assertEqual((rc, err), (int(ExitCode.OK), ""))
+        self.assertEqual(target.read_bytes(), b"# solo new\n")
+
+    def test_a_fresh_install_writes_every_file_with_its_mode(self):
+        self._ship("new")
+
+        rc, _, _ = self._run()
+
+        self.assertEqual(rc, int(ExitCode.OK))
+        self.assertEqual(
+            self._installed(),
+            {
+                "plan/SKILL.md": b"# plan new\n",
+                "plan/references/CREATE.md": b"# create new\n",
+                "plan/scripts/check.sh": b"# check new\n",
+                "solo/SKILL.md": b"# solo new\n",
+            },
+        )
+        modes = {
+            path: oct((self.skills / path).stat().st_mode & 0o777) for path in self._installed()
+        }
+        self.assertEqual(modes.pop("plan/scripts/check.sh"), "0o755")
+        self.assertEqual(set(modes.values()), {"0o644"})
+        self.assertIn("plan/references/CREATE.md", skill_sync.installed_record())
+
+    # --- a companion clu may not simply replace ---------------------------
+
+    def _edited(self, companion: Path) -> None:
+        companion.write_bytes(b"# my own notes\n")
+
+    def _unreadable(self, companion: Path) -> None:
+        companion.chmod(0o000)
+
+    def _folder(self, companion: Path) -> None:
+        companion.unlink()
+        companion.mkdir()
+
+    def _link(self, companion: Path) -> None:
+        self.outside.mkdir()
+        (self.outside / "CREATE.md").write_bytes(b"# elsewhere\n")
+        companion.unlink()
+        companion.symlink_to(self.outside / "CREATE.md")
+
+    def _linked_folder(self, companion: Path) -> None:
+        companion.parent.rename(self.outside)
+        companion.parent.symlink_to(self.outside, target_is_directory=True)
+
+    def test_a_companion_conflict_skips_the_skill_and_force_resolves_only_its_own_file(self):
+        # (what is wrong, installs without --force, installs with --force)
+        cases = [
+            (self._edited, False, True),
+            (self._folder, False, False),
+            (self._link, True, True),
+            (self._linked_folder, False, False),
+        ]
+        if not IS_ROOT:
+            cases.append((self._unreadable, False, True))
+        for spoil, *expected in cases:
+            for force, installs in zip((False, True), expected, strict=True):
+                with self.subTest(spoil.__name__, force=force):
+                    shutil.rmtree(self.skills, ignore_errors=True)
+                    self.outside = Path(self.tmp.name) / f"outside{spoil.__name__}{force}"
+                    self._ship("old")
+                    self._run()
+                    self._ship("new")
+                    companion = self.skills / "plan" / "references" / "CREATE.md"
+                    spoil(companion)
+                    outside = [p.read_bytes() for p in self.outside.rglob("*")]
+
+                    try:
+                        rc, _, err = self._run(*["--force"] * force)
+                    except OSError as exc:
+                        self.fail(f"install-skill raised {exc!r}")
+
+                    self.assertEqual(rc, int(ExitCode.OK))
+                    after = b"# plan new\n" if installs else b"# plan old\n"
+                    self.assertEqual((self.skills / "plan" / "SKILL.md").read_bytes(), after)
+                    self.assertEqual(
+                        (self.skills / "solo" / "SKILL.md").read_bytes(), b"# solo new\n"
+                    )
+                    self.assertEqual([p.read_bytes() for p in self.outside.rglob("*")], outside)
+                    if installs:
+                        self.assertEqual(companion.read_bytes(), b"# create new\n")
+                        self.assertFalse(companion.is_symlink())
+                    else:
+                        self.assertIn("skipped plan", err)
+                        # A linked folder is named itself: it is what has to go.
+                        linked = spoil == self._linked_folder
+                        self.assertIn(str(companion.parent if linked else companion), err)
+
+    @unittest.skipIf(IS_ROOT, "root writes into read-only folders")
+    def test_a_folder_that_refuses_the_write_fails_its_skill_alone(self):
+        self._ship("new")
+        folder = self.skills / "plan"
+        folder.mkdir(parents=True)
+        folder.chmod(0o555)
+        self.addCleanup(folder.chmod, 0o755)
+
+        try:
+            rc, out, err = self._run()
+        except OSError as exc:
+            self.fail(f"install-skill raised {exc!r}")
+
+        # Unlike a skip, this is not a state anybody chose: exit non-zero.
+        self.assertEqual(rc, int(ExitCode.GENERIC))
+        self.assertIn("could not install plan", err)
+        self.assertNotIn("Installed plan", out)
+        self.assertEqual(self._installed(), {"solo/SKILL.md": b"# solo new\n"})
+
+    # --- groups -----------------------------------------------------------
+
+    def _ship_group(self) -> None:
+        self.bundle.ship(
+            {name: {"SKILL.md": f"# {name}\n".encode()} for name in ("plan", "commit", "solo")},
+            groups={"workflow": ["plan", "commit"]},
+        )
+
+    def test_only_one_member_installs_the_whole_group(self):
+        self._ship_group()
+
+        rc, _, _ = self._run("--only", "commit")
+
+        self.assertEqual(rc, int(ExitCode.OK))
+        self.assertEqual(sorted(self._installed()), ["commit/SKILL.md", "plan/SKILL.md"])
+
+    def test_a_foreign_member_skips_the_group_and_the_rest_install(self):
+        self._ship_group()
+        mine = self.skills / "commit" / "SKILL.md"
+        mine.parent.mkdir(parents=True)
+        mine.write_bytes(b"# my own commit\n")
+
+        rc, _, err = self._run()
+
+        self.assertEqual(rc, int(ExitCode.OK))
+        self.assertEqual(
+            self._installed(),
+            {"commit/SKILL.md": b"# my own commit\n", "solo/SKILL.md": b"# solo\n"},
+        )
+        self.assertIn("skipped plan, commit", err)
+        self.assertIn(str(mine), err)
+
+    # --- files dropped upstream -------------------------------------------
+
+    def test_an_unedited_dropped_file_is_deleted(self):
+        self._ship("old", plan={"SKILL.md": b"# plan\n", "references/OLD.md": b"# old\n"})
+        self._run()
+        self._ship("new")
+
+        dropped = self.skills / "plan" / "references" / "OLD.md"
+
+        with self.subTest("dry run"):
+            _, out, _ = self._run("--dry-run")
+            self.assertTrue(dropped.exists())
+            self.assertIn(f"Would delete {dropped}", out)
+        with self.subTest("install"):
+            rc, _, _ = self._run()
+            self.assertEqual(rc, int(ExitCode.OK))
+            self.assertFalse(dropped.exists(), "dropped file still installed")
+
+    def test_an_edited_dropped_file_is_kept_and_force_installs_around_it(self):
+        self._ship("old", plan={"SKILL.md": b"# plan\n", "references/OLD.md": b"# old\n"})
+        self._run()
+        self._ship("new")
+        dropped = self.skills / "plan" / "references" / "OLD.md"
+        dropped.write_bytes(b"# old, with my notes\n")
+
+        _, _, refused = self._run()
+        after_refusal = (self.skills / "plan" / "SKILL.md").read_bytes()
+        rc, _, forced = self._run("--force")
+
+        self.assertIn("skipped plan", refused)
+        self.assertIn(str(dropped), refused)
+        self.assertEqual(after_refusal, b"# plan\n")
+        self.assertEqual(rc, int(ExitCode.OK))
+        self.assertEqual((self.skills / "plan" / "SKILL.md").read_bytes(), b"# plan new\n")
+        self.assertTrue(dropped.exists(), "an edited file was deleted")
+        self.assertEqual(dropped.read_bytes(), b"# old, with my notes\n")
+        self.assertIn(f"kept {dropped}", forced)
+        # And from then on it is only a file the operator keeps.
+        rc, _, err = self._run()
+        self.assertEqual(rc, int(ExitCode.OK))
+        self.assertNotIn("skipped", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

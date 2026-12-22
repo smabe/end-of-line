@@ -29,7 +29,7 @@ Validation: none yet
 - `~/projects/abe-skills/CLAUDE.md` — the same rule for agents
 
 ## Decisions & findings
-- Settings that keep today's behaviour on this machine: `plan-worktree.launcher=orca`, set globally, because Orca is no longer used unless asked for (the scratch repo overrides it with `claude` for that run); `plan-worktree.model=opus`, `plan-worktree.effort=medium` and `plan-worktree.root` (today's `~/orca/workspaces` layout) globally; `landing.captureOnly` for `settings.json` and `memory/**` in abe-skills; the Apple documentation folder in `auto-review.docs`.
+- Settings that keep today's behaviour on this machine: `plan-worktree.launcher=orca`, set globally, because Orca is no longer used unless asked for (the scratch repo overrides it with `claude` for that run); `plan-worktree.model=opus`, `plan-worktree.effort=medium` and `plan-worktree.root` (today's `~/orca/workspaces` layout) globally; `landing.captureOnly` for `settings.json` and `memory/**`, set with `--local` in abe-skills because a global value is ignored; the Apple documentation folder in `auto-review.docs`.
 - plan-skill sets `landing.branch` to its checked-out branch, so its own edits are made in worktrees and land after review.
 - `hooks/skill-doctor.sh` warns about these links but does not repoint them, so `bootstrap.sh` must own them.
 - Undo: a script that restores the previous links and reverts the abe-skills commit, tried on a copy first.

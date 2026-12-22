@@ -3,7 +3,7 @@
 Phase p1 makes `clu doctor` name each allowed worker command that RTK's hook would rewrite into something the allowlist does not cover, and documents the trap.
 
 ## Current state
-Current: complete; commit pending. Codex review approved in round 3
+Current: committed as 5df1e6b; Codex review approved in round 3
 Validated at: 97a1ed577e76d7c2b21779024f2221f26ae5018a
 Next: none
 Blockers: none

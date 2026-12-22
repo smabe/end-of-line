@@ -4,9 +4,9 @@
 **Approval: APPROVED 2026-12-21**
 Approval provenance: operator, "Approved pending the audit", given to the question whether they approve and whether to start once the audit is clean. The audit closed clean the same day, and no repair changed what was approved.
 **Authored at: 97a1ed577e76d7c2b21779024f2221f26ae5018a**
-Current: p1 complete, commit pending; p2 committed (plan-skill 3a517c0); p3 in progress
+Current: p1 (5df1e6b), p2 (plan-skill 3a517c0) and p3 (plan-skill aef4d8f) committed; p8 complete, commit pending; p4 and p5 in progress in the plan-skill checkout, with separate files
 Read: `plans/plan-skill-p1.md`
-Next: p4 and p5 after p3
+Next: commit p4 and p5; then p6 with the operator
 Blockers: none for p1 to p4; later operator steps are listed below
 Validation: none yet
 Other source baseline: abe-skills `753412f` (clean). plan-skill does not exist yet.

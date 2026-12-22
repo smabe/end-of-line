@@ -3,10 +3,11 @@
 Phase p8 makes clu's install, upgrade, drift check and doctor work on an explicit list of files per skill, while the skills it ships today stay as they are.
 
 ## Current state
-Current: not started
+Current: complete; commit pending. Codex review approved in round 2
+Validated at: 5df1e6bf54727b19061750ef75e92a72f76694be
 Next: write the failing upgrade test with a fixture skill
 Blockers: none
-Validation: none yet
+Validation: 2627 tests OK (2595 before), basedpyright 0 errors, ruff clean. A fresh install writes the same files as before apart from the `--force` hints; a built wheel installed into a clean environment installs the same.
 
 ## Locked decisions
 - One data file, `end_of_line/skills_files.json`, lists every bundled skill's files with their modes, the groups, and for copied skills the source commit. `skill_sync`, the manifest generator, the packaging block and the tests all read it or are generated from it; there is no second list. This phase fills it with today's seven skills. Never walk a folder at install or packaging time: a recursive package pattern shipped `.pyc` files and all of `evals/` (probed), and the operator's clu is an editable install of a working tree.
@@ -40,6 +41,9 @@ Validation: none yet
 ## Decisions & findings
 - Repair writes files as mode 0600 today, `install-skill` drops executable bits, and it checks only SKILL.md's parent for symlinks.
 - Writing SKILL.md last leaves the old version working when today's single-file install is upgraded. In a later folder upgrade an interruption can leave old text with new companions until the next repair finishes it; that is accepted.
+- SKILL.md keeps the bare skill name as its key in the record and manifest; other files use `<skill>/<path>`. Any other spelling would make existing installs look hand-edited.
+- Keys compare case-folded: on macOS a file renamed only in case is still the old file, and treating it as dropped would delete the new one.
+- Test scope additions, accepted: drift and doctor messages, a lost executable bit, a case-only rename, a linked skill folder named once, a read-only group member, an operator's own skill sharing a member's name, and a folder that refuses the write. No red of their own: `test_only_one_member_installs_the_whole_group`, `test_a_foreign_member_skips_the_group_and_the_rest_install`, and the plain-link and `--force` rows of the companion-conflict table.
 
 ## Failure modes to anticipate
 - Regenerating the manifest from a shallow clone reduces history to one fingerprint, so older installs look hand-edited. Merging prevents it.

@@ -1,6 +1,6 @@
 """Tests for the bundled /clu-reply skill.
 
-Covers membership in BUNDLED_SKILLS, package-data shipping, frontmatter
+Covers membership in `skills_files.json`, package-data shipping, frontmatter
 validity, and install-skill integration.
 """
 
@@ -15,12 +15,13 @@ from importlib.resources import files
 from pathlib import Path
 from unittest import mock
 
-from end_of_line.cli import BUNDLED_SKILLS, ExitCode, main
+from end_of_line import skill_sync
+from end_of_line.cli import ExitCode, main
 
 
 class CluReplyBundledTests(unittest.TestCase):
     def test_clu_reply_in_bundled_skills(self):
-        self.assertIn("clu-reply", BUNDLED_SKILLS)
+        self.assertIn("clu-reply", skill_sync.bundled_skills())
 
     def test_clu_reply_skill_file_ships_with_package(self):
         text = files("end_of_line").joinpath("skills/clu-reply/SKILL.md").read_text()

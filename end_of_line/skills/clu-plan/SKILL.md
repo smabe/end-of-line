@@ -6,10 +6,10 @@ user_invocable: true
 
 <!--
 Bundled with clu so /clu-plan installs are self-contained. The canonical
-copy is end_of_line/skills/clu-plan/SKILL.md in the clu repo. To replace
-this bundled copy with a symlink to your own version, run
-`clu install-skill --only clu-plan --force` after putting your SKILL.md
-at ~/.claude/skills/clu-plan/SKILL.md.
+copy is end_of_line/skills/clu-plan/SKILL.md in the clu repo. To use your
+own version instead, make ~/.claude/skills/clu-plan a link to its folder,
+or edit the installed copy: clu writes through no linked folder, and
+replaces an edited copy only when you pass `--force`.
 -->
 
 ## You are the clu-plan authoring skill

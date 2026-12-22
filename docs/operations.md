@@ -45,6 +45,12 @@ clu install-skill --no-claude-md-note   # non-interactive, skip the note
 clu install-skill --only clu-phase      # one skill only
 ```
 
+Running it again updates the copies clu installed; that needs no `--force`.
+A skill with a file you edited, or that clu did not write, is skipped by name
+and the rest install. Pass `--force` only to overwrite those files with clu's.
+A file clu has stopped shipping is deleted if you never edited it, and kept,
+even with `--force`, if you did.
+
 The CLAUDE.md note appends an idempotent clu-managed section to
 `~/.claude/CLAUDE.md` telling Claude to use `ScheduleWakeup` when an
 operator delegates an autonomous multi-step task. Markers
@@ -1860,7 +1866,7 @@ parallel surface), and with no reader attached they accumulate unread.
 ### Setup
 
 ```bash
-$ clu install-skill --force      # one-time; installs /clu-phase + /plan
+$ clu install-skill              # one-time; installs /clu-phase + /plan
                                  # + /clu-plan + /clu-reply + /brainstorm
                                  # + /clu-monitor + /audit-skill
                                  # a skill dir symlinked outside
@@ -1965,7 +1971,7 @@ delete it via `/schedule delete <id>` first.
 
 ### Smoke test (run once after install)
 
-After `clu install-skill --force` and `/clu-monitor`, verify the chain
+After `clu install-skill` and `/clu-monitor`, verify the chain
 works end-to-end. (If one of your skill directories is symlinked
 outside `~/.claude/skills`, `install-skill` names it on stderr as skipped
 and installs the rest — nothing to re-run. Remove the symlink first if you

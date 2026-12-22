@@ -1,0 +1,40 @@
+{
+  "groups": {},
+  "skills": {
+    "audit-skill": {
+      "files": {
+        "SKILL.md": "644"
+      }
+    },
+    "brainstorm": {
+      "files": {
+        "SKILL.md": "644"
+      }
+    },
+    "clu-monitor": {
+      "files": {
+        "SKILL.md": "644"
+      }
+    },
+    "clu-phase": {
+      "files": {
+        "SKILL.md": "644"
+      }
+    },
+    "clu-plan": {
+      "files": {
+        "SKILL.md": "644"
+      }
+    },
+    "clu-reply": {
+      "files": {
+        "SKILL.md": "644"
+      }
+    },
+    "plan": {
+      "files": {
+        "SKILL.md": "644"
+      }
+    }
+  }
+}

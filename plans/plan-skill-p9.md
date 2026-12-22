@@ -39,6 +39,8 @@ Validation: none yet
 
 ## Decisions & findings
 - With the current upstream folder copied in, ruff reported 12 errors and basedpyright 4, all in vendored files; hence the exclusions.
+- From p8: a group made of the operator's own links with one member absent is reported as `missing` if clu recognizes the linked bytes; the message rule above must cover that.
+- From p8: `install-skill`'s help text names the seven skills in prose, and README says seven; both change here. The one-file note in the bundled plan's header goes with the replaced file.
 
 ## Failure modes to anticipate
 - A clu user already has their own `/commit`. The group is skipped by name and clu's own skills still install.

@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import io
 import os
-from contextlib import redirect_stdout
+import shutil
+from contextlib import redirect_stderr, redirect_stdout
 from importlib.resources import files
 from pathlib import Path
 from unittest import mock, skipIf
@@ -23,8 +24,29 @@ from unittest import mock, skipIf
 from end_of_line import skill_sync
 from end_of_line.cli import ExitCode, main
 from tests import GitProjectTestCase, must, write_config
+from tests.skill_bundle import FixtureBundle
 
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def ship_set(case: GitProjectTestCase) -> FixtureBundle:
+    """`clu-a` is a folder; `clu-b` and `clu-c` are one group. Everything is
+    installed at the old version, and the bundle has the new one."""
+    bundle = FixtureBundle(case, case.tmp_path / "bundle")
+    for version in ("old", "new"):
+        body = f"# {version}\n".encode()
+        bundle.ship(
+            {
+                "clu-a": {"SKILL.md": body, "references/A.md": body},
+                "clu-b": {"SKILL.md": body, "references/B.md": body},
+                "clu-c": {"SKILL.md": body},
+            },
+            groups={"pair": ["clu-b", "clu-c"]},
+        )
+        if version == "old":
+            with redirect_stdout(io.StringIO()):
+                case.assertEqual(main(["install-skill", "--no-claude-md-note"]), ExitCode.OK)
+    return bundle
 
 
 class SkillDriftHealthTest(GitProjectTestCase):
@@ -168,9 +190,9 @@ class SkillDriftHealthTest(GitProjectTestCase):
     def test_vendored_skills_subset_of_bundled(self):
         # Guards a typo in VENDORED_SKILLS that would silently never match a
         # bundled skill (and so never suppress anything).
-        from end_of_line.cli import BUNDLED_SKILLS, VENDORED_SKILLS
+        from end_of_line.cli import VENDORED_SKILLS
 
-        self.assertTrue(VENDORED_SKILLS <= set(BUNDLED_SKILLS))
+        self.assertTrue(VENDORED_SKILLS <= set(skill_sync.bundled_skills()))
 
     def test_dangling_symlink_is_reported(self):
         # The old check called `exists()` first, which follows the link, so a
@@ -246,6 +268,70 @@ class SkillDriftHealthTest(GitProjectTestCase):
         self.assertIn("can't compare or re-sync", out)
         self.assertIn("a symlink on its path", out)
         self.assertIn("clu-phase", out)
+
+    # --- skills made of several files -------------------------------------
+
+    def _section(self, out: str, header: str) -> list[str]:
+        """The indented lines under the section whose header holds `header`."""
+        lines = out.splitlines()
+        starts = [i for i, line in enumerate(lines) if header in line]
+        self.assertEqual(len(starts), 1, f"{header!r} heads {len(starts)} sections in:\n{out}")
+        rest = lines[starts[0] + 1 :]
+        return rest[: next((i for i, line in enumerate(rest) if line[:2] != "  "), len(rest))]
+
+    def test_drift_names_each_file_and_does_not_ask_for_force(self):
+        ship_set(self)
+        skills = self.home / ".claude" / "skills"
+        self.assertEqual(skill_sync.repair(["clu-b"]).refused, [])
+        (skills / "clu-a" / "SKILL.md").write_bytes(b"# new\n")
+        (skills / "clu-b" / "references" / "B.md").unlink()
+
+        out = self._doctor()
+
+        lines = self._section(out, "differ from the bundle")
+        self.assertEqual(len(lines), 2, lines)
+        self.assertIn(f"{skills}/clu-a/references/A.md", lines[0])
+        self.assertIn(f"{skills}/clu-b/references/B.md", lines[1])
+        self.assertIn("missing", lines[1])
+        # clu wrote what is there, so a plain install replaces it.
+        self.assertNotIn("--force", out)
+
+    def test_an_edited_companion_is_a_local_edit_and_not_also_drift(self):
+        # The stale SKILL.md beside it is not offered for a re-sync, which
+        # would be refused because of the edit.
+        ship_set(self)
+        skills = self.home / ".claude" / "skills"
+        self.assertEqual(skill_sync.repair(["clu-b"]).refused, [])
+        (skills / "clu-a" / "references" / "A.md").write_bytes(b"# mine\n")
+
+        out = self._doctor()
+
+        self.assertNotIn("differ from the bundle", out)
+        lines = self._section(out, "clu didn't write")
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn(f"{skills}/clu-a/references/A.md", lines[0])
+
+    def test_a_linked_companion_folder_is_reported(self):
+        ship_set(self)
+        skills = self.home / ".claude" / "skills"
+        self.assertEqual(skill_sync.repair().refused, [])
+        folder = skills / "clu-a" / "references"
+        real = self.tmp_path / "elsewhere-references"
+        folder.rename(real)
+        folder.symlink_to(real, target_is_directory=True)
+
+        lines = self._section(self._doctor(), "can't compare or re-sync")
+
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn(f"{folder}/A.md", lines[0])
+
+    def test_an_incomplete_group_says_what_to_run(self):
+        ship_set(self)
+        shutil.rmtree(self.home / ".claude" / "skills" / "clu-c")
+
+        lines = self._section(self._doctor(), "run `clu install-skill`")
+
+        self.assertEqual(lines, ["  clu-c — missing; installed together with clu-b"])
 
 
 class SkillRepairCallSiteTest(GitProjectTestCase):
@@ -461,3 +547,53 @@ class SkillRepairCallSiteTest(GitProjectTestCase):
 
         self.assertIn("left alone: clu-reply (symlink on its path)", out)
         self.assertEqual(real.read_bytes(), b"# stale bytes clu wrote, reached through a link\n")
+
+    # --- skills made of several files -------------------------------------
+
+    def test_the_line_names_the_files_and_everything_they_hold_back(self):
+        # "left alone: clu-a/references/A.md" would read as if only that one
+        # file had stayed behind.
+        ship_set(self)
+        (self.skills / "clu-a" / "references" / "A.md").write_bytes(b"# mine\n")
+        (self.skills / "clu-b" / "references" / "B.md").write_bytes(b"# mine\n")
+
+        out = self._queue_add("next-plan")
+
+        self.assertIn(
+            "skills: left alone: clu-a (references/A.md edited locally), "
+            "clu-b + clu-c (clu-b/references/B.md edited locally)",
+            out,
+        )
+
+    def test_a_missing_group_member_says_what_to_run(self):
+        ship_set(self)
+        shutil.rmtree(self.skills / "clu-c")
+
+        out = self._queue_add("next-plan")
+
+        self.assertIn("clu-b + clu-c (clu-c missing, run `clu install-skill`)", out)
+
+    def test_an_unusable_file_list_does_not_take_the_command_down(self):
+        bundle = ship_set(self)
+        write_config(self.project)  # doctor refuses without .orchestrator.json
+        listing = bundle.root / "skills_files.json"
+        listing.write_text("{ not json")
+
+        for error in ("JSONDecodeError", "FileNotFoundError"):
+            slug = f"after-{error.lower()}"
+            self._plan(slug)
+            for command in (["queue", "add", slug], ["doctor"]):
+                with self.subTest(command[0], error=error):
+                    out, err = io.StringIO(), io.StringIO()
+                    with (
+                        mock.patch("end_of_line.cli._spawn_post_action_tick"),
+                        redirect_stdout(out),
+                        redirect_stderr(err),
+                    ):
+                        try:
+                            rc = main([*command, "--project", str(self.project)])
+                        except (ValueError, OSError) as exc:
+                            self.fail(f"raised {exc!r}")
+                    self.assertEqual(rc, ExitCode.OK)
+                    self.assertIn(error, out.getvalue() + err.getvalue())
+            listing.unlink(missing_ok=True)

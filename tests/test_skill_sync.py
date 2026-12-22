@@ -18,7 +18,9 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import time
+import tomllib
 from contextlib import contextmanager
 from importlib.resources import files
 from pathlib import Path
@@ -26,8 +28,8 @@ from unittest import mock, skipIf
 
 from end_of_line import db, skill_sync
 from end_of_line._xdg_guard import clu_config_dir
-from end_of_line.cli import BUNDLED_SKILLS
 from tests import CluTestCase
+from tests.skill_bundle import FixtureBundle, SkillFiles
 
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -197,8 +199,12 @@ class SkillSyncScanTest(SkillHomeTestCase):
     # --- surface ----------------------------------------------------------
 
     def test_scan_covers_every_bundled_skill_by_default(self):
-        names = [s.name for s in skill_sync.scan()]
-        self.assertEqual(names, list(BUNDLED_SKILLS))
+        # `skills_files.json` is the one list of what ships, so a skill added
+        # there needs no second registration in code.
+        bundle = FixtureBundle(self, self.home.parent / "bundle")
+        bundle.ship({"plan": {"SKILL.md": b"# plan\n"}, "added": {"SKILL.md": b"# added\n"}})
+
+        self.assertEqual([s.name for s in skill_sync.scan()], ["plan", "added"])
 
     def test_scan_target_is_the_installed_skill_md_path(self):
         s = self._status("clu-phase")
@@ -216,19 +222,18 @@ class SkillSyncScanTest(SkillHomeTestCase):
             setattr(s, "placement", "file")
 
     def test_every_bundled_skill_ships_exactly_one_skill_md(self):
-        # The packaged unit is one SKILL.md per skill (pyproject.toml
-        # package-data ships `skills/*/SKILL.md` and nothing else). scan()
-        # compares that one file instead of walking the directory, so a second
-        # file appearing in a bundled skill dir must fail loudly here rather
-        # than silently going un-synced.
+        # Today every bundled skill is one file. Only what `skills_files.json`
+        # lists is packaged and synced, and nothing walks the directory, so a
+        # second file appearing here must fail loudly rather than silently
+        # never being installed.
         root = Path(str(files("end_of_line").joinpath("skills")))
-        for name in BUNDLED_SKILLS:
+        for name in skill_sync.bundled_skills():
             entries = sorted(p.name for p in (root / name).iterdir())
             self.assertEqual(
                 entries,
                 ["SKILL.md"],
-                f"bundled skill {name} holds files beyond SKILL.md — only "
-                f"SKILL.md is packaged, so the rest would never install",
+                f"bundled skill {name} holds files beyond SKILL.md — a file that "
+                f"skills_files.json does not list would never install",
             )
 
 
@@ -414,7 +419,7 @@ class ShippedManifestTest(CluTestCase):
     """`skills_manifest.json` — the fingerprint history that ships in the wheel."""
 
     def test_manifest_covers_exactly_the_bundled_skills(self):
-        self.assertEqual(sorted(skill_sync.shipped_fingerprints()), sorted(BUNDLED_SKILLS))
+        self.assertEqual(sorted(skill_sync.shipped_fingerprints()), sorted(skill_sync.bundled_skills()))
 
     def test_every_skill_has_at_least_one_fingerprint(self):
         # A skill with an empty list is a generation bug, not an empty history:
@@ -436,7 +441,7 @@ class ShippedManifestTest(CluTestCase):
         # user who installs it reads as foreign — silently, forever. This test
         # is what makes the generator get re-run.
         manifest = skill_sync.shipped_fingerprints()
-        for name in BUNDLED_SKILLS:
+        for name in skill_sync.bundled_skills():
             current = skill_sync.digest(bundled_bytes(name))
             self.assertIn(
                 current,
@@ -519,6 +524,102 @@ class ShippedManifestAgainstGitTest(SkillHomeTestCase):
 
         self.assertEqual(edited.content, "differs")
         self.assertEqual(edited.provenance, "foreign")
+
+
+class PackagingTest(CluTestCase):
+    """What the wheel contains, read from `pyproject.toml` without a build."""
+
+    def test_the_wheel_gets_the_data_files_and_exactly_the_listed_skill_files(self):
+        with (REPO_ROOT / "pyproject.toml").open("rb") as fh:
+            patterns = tomllib.load(fh)["tool"]["setuptools"]["package-data"]["end_of_line"]
+        listing = json.loads((REPO_ROOT / "end_of_line" / "skills_files.json").read_text())
+
+        self.assertIn("skills_files.json", patterns)
+        self.assertIn("skills_manifest.json", patterns)
+        # Literal paths, so nothing unlisted can match.
+        self.assertEqual(
+            sorted(p for p in patterns if p.startswith("skills/")),
+            sorted(
+                f"skills/{name}/{path}"
+                for name, entry in listing["skills"].items()
+                for path in entry["files"]
+            ),
+            "run `python3 scripts/gen_skill_manifest.py` and commit the result",
+        )
+
+
+class GenerateManifestTest(CluTestCase):
+    """`scripts/gen_skill_manifest.py`, run for real on a copy of its inputs."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        # Deliberately not a git checkout: the script must not need history.
+        self.repo = self.tmp_path / "repo"
+        package = self.repo / "end_of_line"
+        (self.repo / "scripts").mkdir(parents=True)
+        shutil.copy(REPO_ROOT / "scripts" / "gen_skill_manifest.py", self.repo / "scripts")
+        shutil.copy(REPO_ROOT / "pyproject.toml", self.repo)
+        for path, body in {"SKILL.md": b"# plan\n", "references/A.md": b"# a\n"}.items():
+            target = package / "skills" / "plan" / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(body)
+        (package / "skills" / "plan" / "unlisted.pyc").write_bytes(b"not shipped")
+        files_ = {"SKILL.md": "644", "references/A.md": "644"}
+        (package / "skills_files.json").write_text(
+            json.dumps({"skills": {"plan": {"files": files_}}, "groups": {}})
+        )
+        self.manifest = package / "skills_manifest.json"
+        self.manifest.write_text(
+            json.dumps({"plan": ["a" * 64], "plan/references/DROPPED.md": ["b" * 64]})
+        )
+
+    def _generate(self, *argv: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "scripts/gen_skill_manifest.py", *argv],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_new_fingerprints_are_merged_into_the_committed_ones(self):
+        # Rebuilding from history lost every old fingerprint in a shallow
+        # clone, and an old install then looked hand-edited. The entry of a
+        # dropped file stays because deleting that file depends on it.
+        run = self._generate()
+
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(
+            json.loads(self.manifest.read_text()),
+            {
+                "plan": [skill_sync.digest(b"# plan\n"), "a" * 64],
+                "plan/references/A.md": [skill_sync.digest(b"# a\n")],
+                "plan/references/DROPPED.md": ["b" * 64],
+            },
+        )
+
+    def test_the_packaging_block_names_the_listed_files_and_nothing_else_changes(self):
+        pyproject = self.repo / "pyproject.toml"
+        before = pyproject.read_text()
+
+        self.assertEqual(self._generate("--check").returncode, 1)
+        self.assertEqual(pyproject.read_text(), before)
+        run = self._generate()
+
+        self.assertEqual(run.returncode, 0, run.stderr)
+        after = pyproject.read_text()
+        old = tomllib.loads(before)["tool"]["setuptools"]["package-data"].pop("end_of_line")
+        new = tomllib.loads(after)["tool"]["setuptools"]["package-data"].pop("end_of_line")
+        self.assertEqual(
+            [p for p in new if p.startswith("skills/")],
+            ["skills/plan/SKILL.md", "skills/plan/references/A.md"],
+        )
+        self.assertEqual(
+            [p for p in new if not p.startswith("skills/")],
+            [p for p in old if not p.startswith("skills/")],
+        )
+        outside = [ln for ln in before.splitlines() if '"skills/' not in ln]
+        self.assertEqual([ln for ln in after.splitlines() if '"skills/' not in ln], outside)
+        self.assertEqual(self._generate("--check").returncode, 0)
 
 
 class ManifestHealthTest(SkillHomeTestCase):
@@ -839,23 +940,32 @@ class SkillRepairTest(SkillHomeTestCase):
     def test_a_target_that_becomes_unwritable_between_scan_and_write_is_refused(self):
         # `writable` is computed once at scan time and the filesystem can
         # change before the write. The re-check must precede `mkstemp`, not
-        # only `os.replace`: mkstemp with `dir=` inside a symlinked parent has
-        # already written into the directory clu was refusing to touch.
-        real_dir = self.elsewhere / "clu-reply-dir"
+        # only `os.replace`: mkstemp with `dir=` inside a symlinked folder has
+        # already written into the directory clu was refusing to touch. A
+        # companion's folder, because the skill's own is looked at again
+        # before that and would hide a missing re-check here.
+        bundle = FixtureBundle(self, self.home.parent / "bundle")
+        old, new = b"# stale bytes clu wrote\n", b"# new\n"
+        bundle.ship({"plan": {"SKILL.md": old, "references/A.md": old}})
+        skill_md = self._install_file("plan", old)
+        real_dir = self.elsewhere / "references"
         real_dir.mkdir()
-        body = b"# stale bytes clu wrote\n"
-        (real_dir / "SKILL.md").write_bytes(body)
-        (self.skills / "clu-reply").symlink_to(real_dir, target_is_directory=True)
-        skill_sync.record_install("clu-reply", skill_sync.digest(body))
-        stale = dataclasses.replace(self._status("clu-reply"), writable=True)
+        (real_dir / "A.md").write_bytes(old)
+        (skill_md.parent / "references").symlink_to(real_dir, target_is_directory=True)
+        bundle.ship({"plan": {"SKILL.md": new, "references/A.md": new}})
+        scanned = self._status("plan")
+        stale = dataclasses.replace(
+            scanned,
+            files=tuple(dataclasses.replace(f, writable=True) for f in scanned.files),
+        )
 
         with mock.patch.object(skill_sync, "scan", return_value=[stale]):
-            result = skill_sync.repair()
+            result = skill_sync.repair(["plan"])
 
         self.assertEqual(result.updated, [])
-        self.assertEqual(result.refused, [("clu-reply", "symlink")])
-        self.assertEqual((real_dir / "SKILL.md").read_bytes(), body)
-        self.assertEqual(sorted(p.name for p in real_dir.iterdir()), ["SKILL.md"])
+        self.assertEqual(result.refused, [("plan/references/A.md", "symlink")])
+        self.assertEqual(skill_md.read_bytes(), old)
+        self.assertEqual({p.name: p.read_bytes() for p in real_dir.iterdir()}, {"A.md": old})
 
     def test_repair_result_is_frozen(self):
         result = skill_sync.repair()
@@ -938,3 +1048,321 @@ class RecordLockContentionTest(SkillHomeTestCase):
         )
         self.assertEqual(skill_sync.scan(["clu-phase"])[0].provenance, "recognized")
 
+
+class MultiFileRepairTest(SkillHomeTestCase):
+    """`repair()` over skills made of several files.
+
+    Every rule the single SKILL.md had applies to each file, and a skill is
+    upgraded whole or not at all.
+    """
+
+    OLD = b"# plan, the version that was one file\n"
+    NEW = b"# plan, which now reads references/CREATE.md\n"
+    CREATE = b"# how to create a plan\n"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.bundle = FixtureBundle(self, self.home.parent / "bundle")
+        self.plan = self.skills / "plan"
+
+    def _upgrade_to_folder(self) -> None:
+        """clu shipped `plan` as one file, that is what is installed, and the
+        bundle has since become a folder."""
+        self.bundle.ship({"plan": {"SKILL.md": self.OLD}})
+        self._install_file("plan", self.OLD)
+        self.bundle.ship({"plan": {"SKILL.md": self.NEW, "references/CREATE.md": self.CREATE}})
+
+    def test_a_single_file_install_is_upgraded_to_the_whole_folder(self):
+        self._upgrade_to_folder()
+
+        result = skill_sync.repair(["plan"])
+
+        self.assertEqual(result.updated, ["plan"])
+        self.assertEqual((self.plan / "SKILL.md").read_bytes(), self.NEW)
+        self.assertTrue((self.plan / "references" / "CREATE.md").is_file(), "companion missing")
+        self.assertEqual((self.plan / "references" / "CREATE.md").read_bytes(), self.CREATE)
+
+    def test_a_missing_companion_is_restored_beside_a_current_skill_md(self):
+        self._upgrade_to_folder()
+        skill_sync.repair(["plan"])
+        (self.plan / "references" / "CREATE.md").unlink()
+
+        result = skill_sync.repair(["plan"])
+
+        self.assertEqual(result.updated, ["plan"])
+        self.assertEqual((self.plan / "references" / "CREATE.md").read_bytes(), self.CREATE)
+
+    # --- all or nothing ---------------------------------------------------
+
+    def _spoil_with_an_edit(self, companion: Path) -> None:
+        companion.write_bytes(b"# my own notes\n")
+
+    def _spoil_with_a_mode(self, companion: Path) -> None:
+        companion.chmod(0o000)
+        self.addCleanup(companion.chmod, 0o644)
+
+    def _spoil_with_a_folder(self, companion: Path) -> None:
+        companion.unlink()
+        companion.mkdir()
+
+    def _spoil_with_a_file_for_a_folder(self, companion: Path) -> None:
+        shutil.rmtree(companion.parent)
+        companion.parent.write_bytes(b"a file called references\n")
+
+    def _spoil_with_a_link(self, companion: Path) -> None:
+        real = self.elsewhere / "CREATE.md"
+        companion.rename(real)
+        companion.symlink_to(real)
+
+    def _spoil_with_a_linked_folder(self, companion: Path) -> None:
+        real = self.elsewhere / "references"
+        companion.parent.rename(real)
+        companion.parent.symlink_to(real, target_is_directory=True)
+
+    def test_one_companion_clu_may_not_write_holds_the_whole_skill_back(self):
+        cases = [
+            (self._spoil_with_an_edit, "foreign"),
+            (self._spoil_with_a_folder, "unreadable"),
+            (self._spoil_with_a_file_for_a_folder, "unreadable"),
+            (self._spoil_with_a_link, "symlink"),
+            (self._spoil_with_a_linked_folder, "symlink"),
+        ]
+        if not IS_ROOT:
+            cases.append((self._spoil_with_a_mode, "unreadable"))
+        old = {"SKILL.md": self.OLD, "references/CREATE.md": b"# the first CREATE.md\n"}
+        for spoil, reason in cases:
+            with self.subTest(spoil.__name__):
+                shutil.rmtree(self.plan, ignore_errors=True)
+                shutil.rmtree(self.elsewhere)
+                self.elsewhere.mkdir()
+                self.bundle.ship({"plan": old})
+                self._install_file("plan", self.OLD)
+                companion = self.plan / "references" / "CREATE.md"
+                companion.parent.mkdir()
+                companion.write_bytes(old["references/CREATE.md"])
+                self.bundle.ship(
+                    {"plan": {"SKILL.md": self.NEW, "references/CREATE.md": self.CREATE}}
+                )
+                spoil(companion)
+                outside = {p: p.read_bytes() for p in self.elsewhere.rglob("*") if p.is_file()}
+
+                try:
+                    result = skill_sync.repair(["plan"])
+                except OSError as exc:
+                    self.fail(f"repair raised {exc!r}")
+
+                self.assertEqual(result.refused, [("plan/references/CREATE.md", reason)])
+                self.assertEqual(result.updated, [])
+                self.assertEqual((self.plan / "SKILL.md").read_bytes(), self.OLD)
+                for path, body in outside.items():
+                    self.assertEqual(path.read_bytes(), body)
+
+    def test_a_linked_skill_folder_is_named_once_not_once_per_file(self):
+        # The operator's own checkout, linked in: one link, one line.
+        self._upgrade_to_folder()
+        checkout = self.elsewhere / "plan"
+        self.plan.rename(checkout)
+        self.plan.symlink_to(checkout, target_is_directory=True)
+
+        result = skill_sync.repair(["plan"])
+
+        self.assertEqual(result.refused, [("plan", "symlink")])
+        self.assertEqual([p.name for p in checkout.iterdir()], ["SKILL.md"])
+
+    # --- write mechanics --------------------------------------------------
+
+    def test_skill_md_is_replaced_last(self):
+        # An interrupted upgrade then leaves the old SKILL.md, which still
+        # works, instead of a new one naming companions that are not there.
+        self._upgrade_to_folder()
+        order: list[str] = []
+        real_replace = skill_sync.os.replace
+
+        def spy(src, dst):
+            order.append(Path(dst).name)
+            return real_replace(src, dst)
+
+        with mock.patch.object(skill_sync.os, "replace", side_effect=spy):
+            skill_sync.repair(["plan"])
+
+        self.assertEqual(order, ["CREATE.md", "SKILL.md"])
+
+    def test_repaired_files_get_the_listed_modes(self):
+        self.bundle.ship({"plan": {"SKILL.md": self.OLD}})
+        self._install_file("plan", self.OLD)
+        self.bundle.ship(
+            {"plan": {"SKILL.md": self.NEW, "scripts/check.sh": (b"#!/bin/sh\n", "755")}}
+        )
+
+        skill_sync.repair(["plan"])
+
+        modes = {
+            path: oct((self.plan / path).stat().st_mode & 0o777)
+            for path in ("SKILL.md", "scripts/check.sh")
+        }
+        self.assertEqual(modes, {"SKILL.md": "0o644", "scripts/check.sh": "0o755"})
+
+    def test_a_lost_executable_bit_is_repaired_and_a_tighter_mode_is_not_drift(self):
+        # The bytes match in both cases. A script that cannot run is broken; a
+        # file the operator's umask made private is not.
+        files_ = {"SKILL.md": self.NEW, "scripts/check.sh": (b"#!/bin/sh\n", "755")}
+        self.bundle.ship({"plan": files_})
+        self._install_file("plan", self.NEW).chmod(0o600)
+        script = self.plan / "scripts" / "check.sh"
+        script.parent.mkdir()
+        script.write_bytes(b"#!/bin/sh\n")
+        script.chmod(0o644)
+
+        first = skill_sync.repair(["plan"])
+
+        self.assertEqual(first.updated, ["plan"])
+        self.assertTrue(os.access(script, os.X_OK))
+        self.assertEqual((self.plan / "SKILL.md").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(skill_sync.repair(["plan"]).updated, [])
+
+    # --- files dropped upstream -------------------------------------------
+
+    def _drop_a_file(self, installed: bytes, *, new: bytes = NEW) -> Path:
+        """`references/OLD.md` shipped once and is installed as `installed`;
+        the bundle no longer has it."""
+        shutil.rmtree(self.plan, ignore_errors=True)
+        self.bundle.ship({"plan": {"SKILL.md": self.OLD, "references/OLD.md": b"# old\n"}})
+        self._install_file("plan", self.OLD)
+        dropped = self.plan / "references" / "OLD.md"
+        dropped.parent.mkdir()
+        dropped.write_bytes(installed)
+        self.bundle.ship({"plan": {"SKILL.md": new}})
+        return dropped
+
+    def test_an_unedited_dropped_file_is_deleted(self):
+        for source in ("manifest", "record", "manifest, under two spellings"):
+            with self.subTest(source):
+                dropped = self._drop_a_file(b"# old\n")
+                if source.endswith("spellings"):
+                    # One file where case does not count, so deleted only once.
+                    hashes = self.bundle.manifest["plan/references/OLD.md"]
+                    self.bundle.manifest["plan/references/old.md"] = hashes
+                    self.bundle.write_manifest()
+                if source == "record":
+                    del self.bundle.manifest["plan/references/OLD.md"]
+                    self.bundle.write_manifest()
+                    skill_sync.record_install("plan/references/OLD.md", skill_sync.digest(b"# old\n"))
+                notes = self.plan / "references" / "MINE.md"
+                notes.write_bytes(b"# clu never shipped this\n")
+
+                try:
+                    result = skill_sync.repair(["plan"])
+                except FileNotFoundError as exc:
+                    self.fail(f"repair raised {exc!r}")
+
+                self.assertEqual(result.updated, ["plan"])
+                self.assertFalse(dropped.exists(), "dropped file still installed")
+                self.assertTrue(notes.exists())
+                self.assertNotIn("plan/references/OLD.md", skill_sync.installed_record())
+
+    def test_an_edited_dropped_file_holds_an_upgrade_back(self):
+        dropped = self._drop_a_file(b"# old, with my notes\n")
+
+        result = skill_sync.repair(["plan"])
+
+        self.assertEqual(result.updated, [])
+        self.assertEqual(result.refused, [("plan/references/OLD.md", "foreign")])
+        self.assertEqual((self.plan / "SKILL.md").read_bytes(), self.OLD)
+        self.assertEqual(dropped.read_bytes(), b"# old, with my notes\n")
+
+    def test_a_file_renamed_only_in_case_survives_its_own_upgrade(self):
+        # On a case-insensitive disk, macOS's default, the dropped old name and
+        # the new name are one file, so deleting the old would delete the new.
+        self.bundle.ship({"plan": {"SKILL.md": self.OLD, "references/create.md": b"# old\n"}})
+        self._install_file("plan", self.OLD)
+        old = self.plan / "references" / "create.md"
+        old.parent.mkdir()
+        old.write_bytes(b"# old\n")
+        self.bundle.ship({"plan": {"SKILL.md": self.NEW, "references/CREATE.md": self.CREATE}})
+
+        skill_sync.repair(["plan"])
+
+        renamed = self.plan / "references" / "CREATE.md"
+        self.assertTrue(renamed.exists(), "the upgrade deleted the file it had just written")
+        self.assertEqual(renamed.read_bytes(), self.CREATE)
+
+
+class GroupRepairTest(SkillHomeTestCase):
+    """Skills that call each other's files are upgraded as one."""
+
+    SET = ("plan", "commit", "tdd")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.bundle = FixtureBundle(self, self.home.parent / "bundle")
+        self._ship("old")
+        for name in self.SET:
+            self._install_file(name, self._body(name, "old"))
+        self._ship("new")
+
+    def _body(self, name: str, version: str) -> bytes:
+        return f"# {name}, {version}\n".encode()
+
+    def _ship(self, version: str) -> None:
+        skills: dict[str, SkillFiles] = {
+            name: {"SKILL.md": self._body(name, version)} for name in (*self.SET, "solo")
+        }
+        self.bundle.ship(skills, groups={"workflow": list(self.SET)})
+
+    def _versions(self) -> dict[str, bytes]:
+        return {p.parent.name: p.read_bytes() for p in self.skills.glob("*/SKILL.md")}
+
+    def test_a_foreign_member_holds_every_member_back(self):
+        # `tdd` is last, so a member-at-a-time upgrade has already written the
+        # other two by the time it is reached.
+        self._install_file("tdd", b"# the operator's own tdd\n")
+        before = self._versions()
+
+        result = skill_sync.repair()
+
+        self.assertEqual(result.refused, [("tdd", "foreign")])
+        self.assertEqual(result.updated, [])
+        self.assertEqual(self._versions(), before)
+
+    def test_a_missing_member_changes_nothing_and_is_reported(self):
+        # The state of everyone who installed `plan` before it had companions:
+        # repair is not an installer, and half a group does not work. Reported
+        # also when the members that are there need nothing.
+        for version in ("old", "new"):
+            with self.subTest(installed=version):
+                for name in ("plan", "commit"):
+                    self._install_file(name, self._body(name, version))
+                shutil.rmtree(self.skills / "tdd", ignore_errors=True)
+                before = self._versions()
+
+                result = skill_sync.repair()
+
+                self.assertEqual(result.refused, [("tdd", "missing")])
+                self.assertEqual(result.updated, [])
+                self.assertEqual(self._versions(), before)
+
+    def test_a_skill_that_only_shares_a_members_name_does_not_make_the_group_missing(self):
+        # Somebody's own `commit`, and clu's group never installed. Telling
+        # them about members they never asked for would repeat on every run.
+        for name in self.SET:
+            shutil.rmtree(self.skills / name)
+        self._install_file("commit", b"# the operator's own commit\n")
+
+        result = skill_sync.repair()
+
+        self.assertEqual(result.refused, [("commit", "foreign")])
+
+    @skipIf(IS_ROOT, "root writes into read-only folders")
+    def test_a_member_whose_folder_refuses_the_write_leaves_every_member_unchanged(self):
+        # Nothing in a scan shows this one: it surfaces only when writing.
+        folder = self.skills / "tdd"
+        folder.chmod(0o555)
+        self.addCleanup(folder.chmod, 0o755)
+        before = self._versions()
+
+        with self.assertRaises(PermissionError):
+            skill_sync.repair()
+
+        self.assertEqual(self._versions(), before)
+        strays = [p for p in self.skills.rglob("*") if p.is_file() and p.name != "SKILL.md"]
+        self.assertEqual(strays, [])

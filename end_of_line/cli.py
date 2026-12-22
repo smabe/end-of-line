@@ -657,11 +657,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p_install_skill = sub.add_parser(
         "install-skill",
-        help="Copy bundled skills into ~/.claude/skills/<name>/SKILL.md "
+        help="Copy bundled skills into ~/.claude/skills/<name>/ "
         "so Claude Code can find them. Seven skills ship "
         "(audit-skill, brainstorm, clu-monitor, clu-phase, clu-plan, "
         "clu-reply, plan). Default installs all; use --only to install one.",
-        description="Copy bundled skills into ~/.claude/skills/<name>/SKILL.md "
+        description="Copy bundled skills into ~/.claude/skills/<name>/ "
         "so Claude Code can find them. Seven skills ship: "
         "/audit-skill (drift audit of a bundled SKILL.md against "
         "current code), /brainstorm (parallel-persona pre-planning "
@@ -671,7 +671,9 @@ def main(argv: list[str] | None = None) -> int:
         "/clu-plan (clu-format master + sub-plan authorship), "
         "/clu-reply (explicit blocker reply for scripted contexts), "
         "/plan (project-agnostic plan authorship). "
-        "Default installs all; pass --only <name> to install one.",
+        "Default installs all; pass --only <name> to install one. A copy "
+        "clu installed and nobody edited is replaced; a skill with a file clu "
+        "did not write is skipped by name and the rest install.",
     )
     p_install_skill.add_argument(
         "--list",
@@ -684,10 +686,10 @@ def main(argv: list[str] | None = None) -> int:
         "--force",
         action="store_true",
         default=False,
-        help="Overwrite an existing target, even a regular file the operator "
-        "wrote. A symlinked SKILL.md is replaced without --force (its "
-        "destination is left untouched). A symlinked skill DIRECTORY "
-        "pointing outside ~/.claude/skills is refused either way.",
+        help="Overwrite files clu did not write or that were edited since. Not "
+        "needed to update a copy clu installed, nor to replace a symlinked "
+        "file (its destination is left untouched). A skill behind a symlinked "
+        "DIRECTORY is skipped either way.",
     )
     p_install_skill.add_argument(
         "--dry-run",
@@ -700,7 +702,8 @@ def main(argv: list[str] | None = None) -> int:
     p_install_skill.add_argument(
         "--only",
         default=None,
-        help="Install only the named skill (default: install all bundled).",
+        help="Install only the named skill, with the skills it is grouped "
+        "with, if any (default: install all bundled).",
     )
     # Primes a fresh user's Claude on autonomous-loop pacing so multi-plan
     # chains drive themselves without a human re-poking the chain.
@@ -2505,24 +2508,14 @@ def _refuse_on_unreadable_queue(orch_dir: Path, exc: BaseException) -> int:
     )
 
 
-BUNDLED_SKILLS = (
-    "audit-skill",
-    "brainstorm",
-    "clu-monitor",
-    "clu-phase",
-    "clu-plan",
-    "clu-reply",
-    "plan",
-)
-
 # Skills clu bundles for convenience but is NOT the canonical source of —
 # `plan` / `brainstorm` are general skills the operator may maintain their own
 # (richer) copy of. An installed copy that differs from clu's bundle is the
 # expected steady state, not staleness, so the drift check skips them: warning
-# would be noise and its `install-skill --force` suggestion would clobber the
-# operator's copy with clu's. They stay installable/listable via install-skill;
+# would be noise, and following its `install-skill` suggestion could replace
+# the operator's copy with clu's. They stay installable/listable via install-skill;
 # only the unsolicited drift warning is suppressed. Must be a subset of
-# BUNDLED_SKILLS (tests/test_skill_drift.py guards this).
+# `skill_sync.bundled_skills()` (tests/test_skill_drift.py guards this).
 VENDORED_SKILLS = frozenset({"brainstorm", "plan"})
 
 # Refusal reasons from `skill_sync.repair()` in the operator's words. "left
@@ -2532,7 +2525,29 @@ _REPAIR_REASONS = {
     "foreign": "edited locally",
     "symlink": "symlink on its path",
     "unreadable": "unreadable",
+    "missing": "missing, run `clu install-skill`",
 }
+
+
+def _left_alone(refused: list[tuple[str, str]]) -> list[str]:
+    """What `repair()` refused, one entry per skill or group.
+
+    Names everything held back and then the files at fault, because one file
+    keeps its whole skill, and the skill its whole group, from being updated.
+    """
+    entries: list[str] = []
+    for unit in skill_sync.units():
+        causes = [(key, why) for key, why in refused if key.partition("/")[0] in unit]
+        if not causes:
+            continue
+        details: list[str] = []
+        for key, why in causes:
+            # A file of a lone skill needs no skill name in front of it, and
+            # that skill's own SKILL.md needs no name at all.
+            where = key if len(unit) > 1 else key.partition("/")[2]
+            details.append(f"{where} {_REPAIR_REASONS[why]}".strip())
+        entries.append(f"{' + '.join(unit)} ({', '.join(details)})")
+    return entries
 
 
 def _refresh_bundled_skills() -> None:
@@ -2561,10 +2576,11 @@ def _refresh_bundled_skills() -> None:
     """
     try:
         result = skill_sync.repair()
-    except db.DEGRADABLE_ERRORS as exc:
+    except (*db.DEGRADABLE_ERRORS, ValueError) as exc:
         # DbBusy is a RuntimeError and a sqlite error is neither — catching
         # only OSError would let a contended install receipt abort the command
-        # this function exists to stay out of the way of.
+        # this function exists to stay out of the way of. ValueError is a
+        # `skills_files.json` that does not parse.
         print(
             f"skills: refresh failed ({type(exc).__name__}: {exc})",
             file=sys.stderr,
@@ -2573,12 +2589,9 @@ def _refresh_bundled_skills() -> None:
     parts: list[str] = []
     if result.updated:
         parts.append("updated " + ", ".join(result.updated))
-    refused = [(n, r) for n, r in result.refused if n not in VENDORED_SKILLS]
+    refused = [(k, r) for k, r in result.refused if k.partition("/")[0] not in VENDORED_SKILLS]
     if refused:
-        parts.append(
-            "left alone: "
-            + ", ".join(f"{name} ({_REPAIR_REASONS[reason]})" for name, reason in refused)
-        )
+        parts.append("left alone: " + ", ".join(_left_alone(refused)))
     if parts:
         print("skills: " + " · ".join(parts))
 
@@ -2642,13 +2655,39 @@ def _inject_claude_md_note(claude_md: Path) -> None:
     claude_md.write_text(prior + "\n\n" + section)
 
 
-def cmd_install_skill(args) -> int:
-    from importlib.resources import files
+def _install_skips(plan: skill_sync.InstallPlan) -> list[str]:
+    """Why install-skill leaves this skill or group alone, one line per cause."""
+    names = ", ".join(plan.unit)
+    lines: list[str] = []
+    for f, reason in plan.problems:
+        if f.dropped:
+            lines.append(
+                f"{names}: {f.target} is no longer part of the skill, but clu will not "
+                f"delete it ({_REPAIR_REASONS[reason]}); pass --force to keep it and "
+                f"install the rest"
+            )
+        elif reason == "symlink":
+            parent = f.target.parent
+            lines.append(
+                f"{names}: {parent} resolves to {parent.resolve()}; clu will not write "
+                f"through a linked folder. Remove the link if you want clu's copy"
+            )
+        elif reason == "blocked":
+            lines.append(f"{names}: something that is not a file is in the way of {f.target}")
+        else:
+            lines.append(
+                f"{names}: {f.target} is {_REPAIR_REASONS[reason]}; pass --force to overwrite it"
+            )
+    # Several files behind one link share a parent, and so a line.
+    return list(dict.fromkeys(lines))
 
+
+def cmd_install_skill(args) -> int:
+    bundled_skills = skill_sync.bundled_skills()
     if args.list:
         targets = [
             (name, Path.home() / ".claude" / "skills" / name / "SKILL.md")
-            for name in BUNDLED_SKILLS
+            for name in bundled_skills
         ]
         width = max(len(name) for name, _ in targets)
         print("Bundled skills available via clu install-skill:")
@@ -2656,107 +2695,72 @@ def cmd_install_skill(args) -> int:
             print(f"  {name.ljust(width)}  {target}")
         return ExitCode.OK
 
-    if args.only is not None and args.only not in BUNDLED_SKILLS:
+    if args.only is not None and args.only not in bundled_skills:
         return _die(
             ExitCode.GENERIC,
-            f"unknown skill {args.only!r}; valid: {', '.join(BUNDLED_SKILLS)}",
+            f"unknown skill {args.only!r}; valid: {', '.join(bundled_skills)}",
         )
 
-    skills_to_install = (args.only,) if args.only else BUNDLED_SKILLS
-
-    # Pre-flight: every target is checked before any write. A non-symlink
-    # collision aborts the whole run so install-skill is atomic — the
-    # operator never sees a partial write of the set that survived the
-    # pre-flight. (An escaping skill is dropped from that set here, not
-    # written and rolled back, so it is not a partial state.)
-    skills_root = (Path.home() / ".claude" / "skills").resolve()
-    plans = []
-    # Every escape is collected before any is reported. The loop already
-    # visits all of them, so returning on the first would make an operator
-    # with two symlinked skills discover them one run at a time.
-    escaped: list[tuple[str, Path, Path]] = []
-    for name in skills_to_install:
-        bundled = files("end_of_line").joinpath(f"skills/{name}/SKILL.md")
-        target = Path.home() / ".claude" / "skills" / name / "SKILL.md"
-        # Resolve the PARENT, never the leaf: a symlinked SKILL.md is
-        # unlinked before writing (below), so its destination is never
-        # written to. A symlinked DIRECTORY is different — the write lands
-        # in whatever repo it points at, which is the operator's, not clu's.
-        # Collected rather than returned on, and checked before the
-        # regular-file branch so an escape is recognised as an escape
-        # instead of being misreported as a collision that --force would
-        # resolve — here --force resolves nothing, and the skill is skipped
-        # rather than refused.
-        landing = target.parent.resolve()
-        if landing != skills_root and skills_root not in landing.parents:
-            escaped.append((name, target.parent, landing))
-            continue
-        # `is_symlink` first — `exists()` follows symlinks, so a broken
-        # symlink would otherwise look like a clean target.
-        is_symlink = target.is_symlink()
-        exists = is_symlink or target.exists()
-        if exists and not is_symlink and not args.force:
-            return _die(
-                ExitCode.STATUS_TRANSITION,
-                f"refusing to overwrite {target} (regular file, not a "
-                f"symlink clu owns). Pass --force to overwrite, or "
-                f"--only <other> to skip {name}. No skills were installed.",
-            )
-        plans.append((name, bundled, target, exists))
-
-    if escaped:
-        # Named on stderr, one line each, so `--dry-run`'s plan on stdout
-        # stays parseable. A bare `skipped ` token rather than `warning: `
-        # or `error: `: on a machine with skills vendored from another repo
-        # a skip is the expected steady state every run, and labelling the
-        # expected outcome a warning is the noise this exists to remove.
-        for name, parent, landing in escaped:
-            print(
-                f"skipped {name}: {parent} resolves to {landing}, outside "
-                f"{skills_root} — clu will not write into another checkout",
-                file=sys.stderr,
-            )
-        # Skipping is only a partial outcome while something else installs.
-        # `--only <escaping name>` honors no part of the request, so exiting
-        # 0 there would report success for a no-op.
-        if not plans:
-            return _die(
-                ExitCode.STATUS_TRANSITION,
-                f"nothing to install: every requested skill resolves outside "
-                f"{skills_root}. Remove the symlink(s) if you want clu's copy.",
-            )
+    # Every skill is decided on before any is written, so all the skips are
+    # reported in one run instead of one per re-run.
+    plans = skill_sync.plan_install([args.only] if args.only else None, force=args.force)
+    for plan in plans:
+        # On stderr, so `--dry-run`'s plan on stdout stays parseable. A bare
+        # `skipped ` token rather than `warning: ` or `error: `: on a machine
+        # with skills vendored from another repo a skip is the expected steady
+        # state every run, and labelling the expected outcome a warning is the
+        # noise this exists to remove.
+        for line in _install_skips(plan):
+            print(f"skipped {line}", file=sys.stderr)
+        if not plan.problems:
+            for f in plan.kept:
+                print(
+                    f"kept {f.target}: no longer part of the skill, and not as clu wrote it",
+                    file=sys.stderr,
+                )
+    ready = [plan for plan in plans if not plan.problems]
+    # Skipping is only a partial outcome while something else installs.
+    # Exiting 0 when no part of the request was honored would report success
+    # for a no-op.
+    if not ready:
+        return _die(
+            ExitCode.STATUS_TRANSITION,
+            "nothing to install: every requested skill was skipped.",
+        )
 
     if args.dry_run:
-        for name, bundled, target, exists in plans:
-            verb = "Would overwrite" if exists else "Would write"
-            print(f"{verb} {target} from bundled {bundled}")
+        for f in (f for plan in ready for f in plan.files):
+            verb = "write" if f.placement == "absent" else "overwrite"
+            print(f"Would {'delete' if f.dropped else verb} {f.target}")
         return ExitCode.OK
 
-    for name, bundled, target, exists in plans:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if exists:
-            # Unlink before writing — handles symlinks (don't follow to
-            # destination), hardlinks (don't modify the shared inode), and
-            # regular files (replace cleanly with a fresh inode).
-            target.unlink()
-        payload = bundled.read_bytes()
-        target.write_bytes(payload)
-        # Provenance: remember the exact bytes clu just wrote, so this copy is
-        # recognized as clu's own even after the bundle moves on and its hash
-        # is no longer the current one. Without this, recognition would rest
-        # on the shipped manifest alone, which a clu newer than the manifest
-        # cannot be in.
+    failed = False
+    for plan in ready:
         try:
-            skill_sync.record_install(name, skill_sync.digest(payload))
+            receipt = skill_sync.install(plan)
+        except OSError as exc:
+            failed = True
+            print(
+                f"error: could not install {', '.join(plan.unit)} ({type(exc).__name__}: {exc})",
+                file=sys.stderr,
+            )
+            continue
+        try:
+            # Provenance: remember the exact bytes clu just wrote, so this copy
+            # is recognized as clu's own even after the bundle moves on. The
+            # shipped manifest alone would not do: a clu newer than its
+            # manifest cannot be in it.
+            receipt.save()
         except db.DEGRADABLE_ERRORS as exc:
             # The skill IS installed; only the provenance note failed. Say so
             # rather than aborting a half-finished multi-skill install.
             print(
-                f"warning: installed {name} but could not record it "
+                f"warning: installed {', '.join(plan.unit)} but could not record it "
                 f"({type(exc).__name__}: {exc})",
                 file=sys.stderr,
             )
-        print(f"Installed {name} skill to {target}")
+        for name in plan.unit:
+            print(f"Installed {name} skill to {skill_sync.installed_path(name)}")
 
     if _decide_inject_claude_md_note(args):
         claude_md = Path.home() / ".claude" / "CLAUDE.md"
@@ -2765,7 +2769,7 @@ def cmd_install_skill(args) -> int:
         except ValueError as exc:
             return _die(ExitCode.GENERIC, str(exc))
         print(f"Updated {claude_md} with autonomous-loop-pacing section")
-    return ExitCode.OK
+    return ExitCode.GENERIC if failed else ExitCode.OK
 
 
 def _hook_settings_path() -> Path:
@@ -3420,27 +3424,34 @@ def _print_demo_sweep_health() -> None:
 
 
 def _print_skill_drift_health() -> None:
-    """Warn when an installed `~/.claude/skills/<name>/SKILL.md` differs from
-    the bundled copy, or when clu can't compare it at all (#75).
+    """Warn when a file of an installed skill differs from the bundled copy, or
+    when clu can't compare it at all (#75).
 
     A stale installed skill is what made the pre-#72 heartbeat loop ship at the
     incident — clu had no way to surface that the deployed copy was behind.
-    Every filesystem fact comes from `skill_sync.scan()` (SHA-256 over raw
-    bytes, not mtime); this is formatting and policy only. Quiet when every
-    installed skill matches; skills that aren't installed aren't drift.
+    Every filesystem fact comes from `skill_sync` (SHA-256 over raw bytes, not
+    mtime); this is formatting and policy only. Quiet when every installed
+    skill matches; skills that aren't installed aren't drift.
 
     A differing copy is reported one of two ways, never one indistinguishable
-    message: `recognized` (clu wrote it, it is just behind) gets the `--force`
-    re-sync line; `foreign` (matches no version clu ever shipped) is named as a
-    local edit clu leaves alone, because pointing `--force` at it would destroy
-    the edit.
+    message: a file clu wrote that is just behind gets the re-sync line; one
+    that matches no version clu ever shipped is named as a local edit clu
+    leaves alone, because replacing it would destroy the edit.
 
     `VENDORED_SKILLS` acts here as an OWNERSHIP signal, not a write guard:
     clu isn't canonical for those, so neither a content difference nor a
     symlinked install is worth a warning — both are their expected steady
     state. A dangling or unreadable install is reported for every skill.
     """
-    statuses = skill_sync.scan()
+    try:
+        by_name = {s.name: s for s in skill_sync.scan()}
+        groups = [[by_name[name] for name in unit] for unit in skill_sync.units()]
+    except (OSError, ValueError) as exc:
+        print(
+            f"clu's own list of skill files is unusable ({type(exc).__name__}: {exc}) — "
+            "installed skills were not checked; reinstall clu"
+        )
+        return
     # A manifest that is present but corrupt makes every copy clu wrote read as
     # `foreign`, which turns the section below into a confident lie about the
     # operator's own files. Absent is fine and silent; unreadable is not.
@@ -3450,56 +3461,74 @@ def _print_skill_drift_health() -> None:
             f"clu's shipped skill fingerprints are unreadable ({manifest_problem}) — "
             "skills clu installed will be misreported below as local edits"
         )
-    # A skill clu cannot write is NEVER listed as drift: the drift header tells
-    # the operator to re-sync with `--force`, and telling them to run a command
-    # that cannot work is worse than not mentioning the difference. The
-    # unwritable line below carries the difference instead.
-    differing = [
-        s
-        for s in statuses
-        if s.content == "differs" and s.writable and s.name not in VENDORED_SKILLS
-    ]
-    # Two states, two messages. A copy clu itself wrote (recognized) is simply
-    # behind the bundle and re-syncing costs the operator nothing. A copy clu
-    # never wrote (foreign) holds somebody's edit, and the same `--force`
-    # sentence would be an instruction to destroy it. Collapsing both into one
-    # line is the failure this split exists to prevent.
-    drifted = [s for s in differing if s.provenance == "recognized"]
-    foreign = [s for s in differing if s.provenance == "foreign"]
-    unusable: list[tuple[skill_sync.SkillStatus, str]] = []
-    for s in statuses:
-        if s.placement == "broken":
-            unusable.append((s, "dangling symlink, points at nothing"))
-        elif s.placement == "unreadable":
-            unusable.append((s, "can't be read, check permissions"))
-        elif s.placement == "absent":
+    drifted: list[skill_sync.FileStatus] = []
+    foreign: list[skill_sync.FileStatus] = []
+    missing: list[tuple[str, str]] = []
+    for members in groups:
+        stale = [f for f in skill_sync.stale_files(members) if f.skill not in VENDORED_SKILLS]
+        problems = skill_sync.repair_problems(members)
+        # What re-syncing would not fix is NEVER listed as drift: one file clu
+        # may not replace keeps its whole skill or group from updating, and
+        # telling the operator to run a command that will refuse is worse than
+        # not mentioning the difference. The problem is reported instead.
+        if not problems:
+            drifted += stale
+        foreign += [f for f in stale if skill_sync.file_problem(f) == "foreign"]
+        for name, reason in problems:
+            if reason == "missing" and name not in VENDORED_SKILLS:
+                missing.append((name, ", ".join(s.name for s in members if s.name != name)))
+    unusable: list[tuple[skill_sync.FileStatus, str]] = []
+    for s in by_name.values():
+        if s.placement == "absent":
             continue  # nothing installed is nothing to report — not even a path
-        elif not s.writable and s.name not in VENDORED_SKILLS:
-            # Keyed on `writable`, not on a `link` placement: the symlink is
-            # usually the skill DIRECTORY, which leaves the leaf a regular
-            # file. A placement-only test misses every install shaped that way.
-            differs = " and differs from the bundle" if s.content == "differs" else ""
-            unusable.append(
-                (s, f"a symlink on its path{differs}; clu won't write through it")
-            )
+        # A link at or above the skill's folder is one finding about the skill,
+        # so SKILL.md stands for every file behind it.
+        linked = not skill_sync.is_writable_target(s.target.parent)
+        for f in (s.skill_md,) if linked else s.files:
+            if f.placement == "broken":
+                unusable.append((f, "dangling symlink, points at nothing"))
+            elif f.placement == "unreadable":
+                unusable.append((f, "can't be read, check permissions"))
+            elif not f.writable and s.name not in VENDORED_SKILLS:
+                # Keyed on `writable`, not on a `link` placement: the symlink
+                # is usually a DIRECTORY, which leaves the leaf a regular file.
+                # A placement-only test misses every install shaped that way.
+                behind = any(not g.current for g in s.files) if linked else not f.current
+                differs = " and differs from the bundle" if behind else ""
+                unusable.append(
+                    (f, f"a symlink on its path{differs}; clu won't write through it")
+                )
     if drifted:
         print(
             "Installed skills differ from the bundle "
-            "(re-sync with `clu install-skill --only <name> --force`):"
+            "(re-sync with `clu install-skill --only <name>`):"
         )
-        for s in drifted:
-            print(f"  {s.name} — {s.target} differs from the bundled copy")
+        for f in drifted:
+            if f.dropped:
+                state = "is no longer part of the skill"
+            elif f.placement == "absent":
+                state = "is missing"
+            elif f.content == "differs":
+                state = "differs from the bundled copy"
+            else:
+                state = "has the wrong executable bit"
+            print(f"  {f.skill} — {f.target} {state}")
     if foreign:
         print("Installed skills clu didn't write (left alone — edited locally):")
-        for s in foreign:
+        for f in foreign:
+            outcome = "update the skill and keep this file" if f.dropped else "overwrite the edit"
             print(
-                f"  {s.name} — {s.target} matches no version clu shipped; "
-                f"`clu install-skill --only {s.name} --force` would overwrite the edit"
+                f"  {f.skill} — {f.target} matches no version clu shipped; "
+                f"`clu install-skill --only {f.skill} --force` would {outcome}"
             )
+    if missing:
+        print("Skills that need another one that isn't installed (run `clu install-skill`):")
+        for name, others in missing:
+            print(f"  {name} — missing; installed together with {others}")
     if unusable:
         print("Installed skills clu can't compare or re-sync:")
-        for s, reason in unusable:
-            print(f"  {s.name} — {reason}: {s.target}")
+        for f, reason in unusable:
+            print(f"  {f.skill} — {reason}: {f.target}")
 
 
 #: The oldest git that can answer a mergeability question. 2.38 is where

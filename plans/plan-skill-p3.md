@@ -3,11 +3,11 @@
 Phase p3 lets someone with only Claude Code, Git and Python run one installer and then plan, commit and review without the operator's private setup, on macOS or Linux.
 
 ## Current state
-Current: in progress, dispatched 2026-12-21
+Current: committed in plan-skill as aef4d8f on `dev`; Codex review approved in round 2
 Validated at: plan-skill 3a517c0
-Next: list every personal default and give each a setting
+Next: none
 Blockers: none
-Validation: none yet
+Validation: 11 suites, 0 failed, on the Mac and in a `node:22-bookworm` container without zsh (with `jq`). A real `claude --print` session with project-level links listed all four skills and `/commit` made a commit. The text searches find only the README clone address. Not tested: a model asking the one-time question.
 
 ## Locked decisions
 - Install means linking each skill folder into `~/.claude/skills` (coordinator recommendation, O4), because only a personal skill can own `/plan` and `/commit`. The installer never replaces something it did not create: it names the conflict and stops.
@@ -33,7 +33,10 @@ Validation: none yet
 - `~/projects/plan-skill/tests` — installer suite; suites portable to Linux
 
 ## Decisions & findings
-None beyond the entry conditions.
+- `landing.captureOnly` is read from the repository's own config only, because a global value would skip validation everywhere.
+- `plan-worktree.enabled=false` only stops the question; `landing.branch` alone turns worktrees on.
+- An effort without a model is refused with Orca, which rejects it only after the worktree exists.
+- Test scope additions, accepted: missing Python in both helpers, effort alone, a relative root, `auto-review.docs` in `selftest.sh`, and an unknown option and unusable folder for the installer. No red of their own: the unusable folder, the `mixed` and `subfolder` capture rows, printed effort-alone, and the replacement of `shasum`.
 
 ## Failure modes to anticipate
 - The operator loses behaviour when defaults become neutral. p6 sets the operator's values.

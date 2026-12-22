@@ -3,7 +3,8 @@
 Phase p4 leaves plan-skill's tree with only text and code the authors may publish, under MIT, with correct credits.
 
 ## Current state
-Current: not started
+Current: in progress, dispatched 2026-12-21
+Validated at: plan-skill aef4d8f
 Next: write the replacement passages from the topic list. Audit notes: keep some correct change in each planted-bug diff, so the repair leaves something to review; record which `peer-review.sh` ran; the transcript rule covers only the Claude fallback runs, not the HealthData receipt check, which needs a real Codex review; run `run-tests.sh` as well as `selftest.sh`, because a moved test checks three sentences in auto-review SKILL.md; Claude Code stores its bundled prompt as UTF-16, so a plain text search misses most of it
 Blockers: none
 Validation: none yet

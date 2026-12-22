@@ -300,7 +300,7 @@ status, active=...`) and any text-mode lines that leak through
 are operator-context only — ignore in the TaskCreate flow.
 
 If the installed `/clu-plan` predates `--task-list` (refresh it with
-`clu install-skill --force --only clu-plan`), its auto-arm in Step 5
+`clu install-skill --only clu-plan`), its auto-arm in Step 5
 reverts to text mode and notifications won't have the protocol
 prefix — fall back to free-text interpretation.
 

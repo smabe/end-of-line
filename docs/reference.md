@@ -1820,60 +1820,129 @@ project per tick" invariant, paralleling `supervisor.tick`'s per-plan chain.
 
 ### `skill_sync.py`
 
-Drift detection and repair between clu's bundled skills and the copies
-installed at `~/.claude/skills/<name>/SKILL.md`. Three layers kept apart:
-`scan()` returns facts and writes nothing, `repair()` applies policy and
-owns the only write, and the callers (`cmd_doctor`, `cmd_init`,
-`cmd_queue_add`) do the formatting.
+Drift detection, repair and install for clu's bundled skills, installed at
+`~/.claude/skills/<name>/`. A skill is a list of files, updated as one unit:
+if any file may not be written, none is. New files are all staged before the
+first one is moved into place, but the moves are sequential, so a crash between
+two of them can leave a mix, which the next repair completes. `scan()` returns facts and writes nothing; `repair()` and
+`plan_install()` / `install()` are the two policies over those facts; the
+callers (`cmd_doctor`, `cmd_init`, `cmd_queue_add`, `cmd_install_skill`) do
+the formatting.
+
+**What ships: `skills_files.json`**
+
+This file is the only list of what clu ships. `skill_sync`, the packaging
+block in `pyproject.toml`, the manifest and the tests all read it or are
+generated from it.
+
+```json
+{
+  "groups": {"<group>": ["<skill>", "<skill>"]},
+  "skills": {
+    "<skill>": {
+      "files": {"SKILL.md": "644", "scripts/check.sh": "755"},
+      "source": {"repo": "<url>", "commit": "<sha>"}
+    }
+  }
+}
+```
+
+- `files` maps each path inside the skill's folder to its octal mode.
+  Installed files get exactly that mode, whatever mode the packaged copy has:
+  clu installs by copying bytes, which would drop an executable bit.
+- `groups` names skills that call each other's files. A group is installed,
+  upgraded and refused as one.
+- `source` is only for a skill copied from another repository, and records
+  the commit it was copied from. No code reads it.
+
+After changing the list or any bundled skill file, run
+`python3 scripts/gen_skill_manifest.py` and commit the result. It rewrites the
+marked block of `pyproject.toml` and adds fingerprints to
+`skills_manifest.json`; `--check` only reports. Two rules it exists to keep:
+
+- Package literal paths, never a pattern over a skill's folder, and never walk
+  that folder at install time. An editable install is a working tree: a
+  recursive pattern shipped `.pyc` files and a whole test-data folder.
+- Fingerprints are only added. Rebuilding the manifest from git history loses
+  all but one version per file in a shallow clone, and every older install
+  then looks hand-edited. The entry of a file that no longer ships stays,
+  because clu deletes an installed leftover only when it recognizes it.
 
 **Key types and functions**
 
-- `SkillStatus` — frozen dataclass: `name`, `target` (Path), `placement`
-  (`"file" | "link" | "absent" | "broken" | "unreadable"`), `content`
-  (`"in_sync" | "differs" | "unknown"`), `writable` (bool), `provenance`
-  (`"recognized" | "foreign" | "absent"`).
-- `scan(names: Iterable[str] | None = None) -> list[SkillStatus]` — one
-  record per skill, defaulting to every `cli.BUNDLED_SKILLS` in order.
-  Read-only: creates no directories. Raises `ValueError` for a name that
-  is not a bundled skill.
-- `RepairResult` — frozen dataclass: `updated` (list of names written),
-  `refused` (list of `(name, reason)` with reason `"foreign" | "symlink"
-  | "unreadable"`).
-- `repair(names: Iterable[str] | None = None) -> RepairResult` — rewrite
-  every installed copy that is both `recognized` and `writable` from the
-  bundled bytes, then record what it wrote. Called by `cmd_init` and the
-  operator path of `cmd_queue_add`; never from a worker, never from the
-  tick.
-- `record_install(name: str, digest: str) -> None` — remember that clu
-  wrote these bytes for this skill.
-- `installed_record() -> dict[str, str]` — name → hex digest of what clu
-  last wrote, from the `skills` table of the host database. An absent,
-  locked, or newer-schema store reads as `{}` — this is a cache of clu's
-  own writes, not durable data, so losing it degrades recognition to the
-  manifest, which is a smaller feature rather than a wrong answer.
+- `FileStatus` — frozen dataclass for one file: `key`, `skill`, `path`,
+  `target` (Path), `mode` (the listed one), `placement` (`"file" | "link" |
+  "absent" | "broken" | "unreadable"`), `content` (`"in_sync" | "differs" |
+  "unknown"`), `writable`, `provenance` (`"recognized" | "foreign" |
+  "absent"`), `executable`, `dropped` (clu shipped it once and no longer
+  does), and the property `current`.
+- `SkillStatus` — frozen dataclass: `name` and `files`. `target`, `placement`,
+  `content`, `writable` and `provenance` answer for its SKILL.md.
+- `file_key(name, path)` — what the install record and the manifest call a
+  file: `<skill>/<path>`, except that SKILL.md is the bare skill name, as every
+  earlier clu recorded it.
+- `bundled_skills()`, `load_file_list()`, `units(names=None)` — the list, read
+  on each call. A unit is one group, or one skill that is in none.
+- `scan(names: Iterable[str] | None = None) -> list[SkillStatus]` — one record
+  per skill, defaulting to every bundled skill in list order. Read-only:
+  creates no directories. Raises `ValueError` for a name that is not bundled.
+- `repair(names=None) -> RepairResult` — bring installed units current. Called
+  by `cmd_init` and the operator path of `cmd_queue_add`; never from a worker,
+  never from the tick. `RepairResult` has `updated` (skill names) and
+  `refused` (list of `(file_key, reason)`, reason `"foreign" | "symlink" |
+  "unreadable" | "missing"`).
+- `repair_problems(members)`, `stale_files(members)`, `file_problem(f)` — why
+  repair leaves a scanned unit alone, and what it would otherwise change.
+  Doctor reports from the same three, so it cannot disagree with repair.
+- `plan_install(names, *, force) -> list[InstallPlan]` and
+  `install(plan) -> Receipt` — decide everything first, then write one unit.
+  The caller saves the receipt.
+- `record_install(name, digest)` and `installed_record()` — what clu last
+  wrote, by `file_key`, in the `skills` table of the host database. An absent,
+  locked, or newer-schema store reads as `{}` — this is a cache of clu's own
+  writes, not durable data, so losing it degrades recognition to the manifest,
+  which is a smaller feature rather than a wrong answer.
 
-Supporting surface: `installed_path`, `bundled_bytes`,
+Supporting surface: `package_root`, `installed_path`, `bundled_bytes`,
 `is_writable_target`, `digest`, `load_manifest` (fingerprints + a reason
 string when they are unusable), `shipped_fingerprints`.
 
 **Invariants and gotchas**
 
-- `placement` is decided with `is_symlink()` BEFORE `exists()` — `exists()`
-  follows the link, so a dangling symlink would otherwise read as "nothing
-  installed", i.e. as no drift at all.
+- One file clu may not write or delete keeps its whole unit unchanged. The new
+  files of a unit are all written beside their targets before the first one is
+  moved into place, so a full disk or a read-only folder is found while the
+  old version is still whole.
+- SKILL.md is replaced last and dropped files are deleted after it: until then
+  the old version still has every file it names.
+- Repair puts back a missing file of an installed skill, but never installs a
+  skill that is absent. With a group member missing it changes nothing and
+  reports `missing`.
+- A dropped file is deleted only when its bytes are recognized. An edited one
+  holds an upgrade back; `install-skill --force` keeps it and installs the
+  rest, after which it is ignored.
+- `placement` is decided with `is_symlink()` BEFORE the read — a read follows
+  the link, so a dangling symlink would otherwise read as "nothing installed",
+  i.e. as no drift at all.
 - `writable` is a filesystem property, never a name: false when the leaf OR
   any parent component is a symlink. On a real machine the symlink is the
   skill DIRECTORY, so the leaf is a regular file and `placement` reads
   `"file"` — a placement-keyed guard never fires on the shape that matters.
   `VENDORED_SKILLS` is an ownership signal for what gets REPORTED, not a
   write guard.
+- `install` is looser than `repair` about links: a linked `~/.claude` is fine,
+  and a link in a file's own place is replaced. A linked folder that would
+  carry the write out of the skill's own folder is refused, `--force` or not.
 - `provenance` is a membership test over TWO sources — clu's install record
   and `skills_manifest.json` — never equality against one. One hash can only
   say "differs"; two sources tell an old clu copy apart from a hand edit.
-- `repair()` writes with `mkstemp(dir=target.parent)` → `fsync` →
-  `os.replace`, never unlink-then-write, and re-checks `writable`
-  immediately before that write: `mkstemp` with `dir=` inside a symlinked
-  parent has already written into the directory clu was refusing to touch.
+- Keys are compared without regard to case. On a case-insensitive disk a file
+  renamed only in case is still the old file, and treating the old name as
+  dropped would delete the new one.
+- Temporary files use `mkstemp(dir=target.parent)` → `fsync` → `os.replace`,
+  never unlink-then-write, and the path is checked again immediately before:
+  `mkstemp` inside a symlinked folder has already written into the directory
+  clu was refusing to touch.
 - The install record is written ONCE per `repair()` run, and still written
   when a later write raises — an unrecorded write reads as `foreign` next
   time, which would make repair refuse its own output forever.

@@ -6,10 +6,10 @@ user_invocable: true
 
 <!--
 Bundled with clu so /audit-skill installs are self-contained. The canonical
-copy is end_of_line/skills/audit-skill/SKILL.md in the clu repo. To replace
-this bundled copy with a symlink to your own version, run
-`clu install-skill --only audit-skill --force` after putting your SKILL.md
-at ~/.claude/skills/audit-skill/SKILL.md.
+copy is end_of_line/skills/audit-skill/SKILL.md in the clu repo. To use your
+own version instead, make ~/.claude/skills/audit-skill a link to its folder,
+or edit the installed copy: clu writes through no linked folder, and
+replaces an edited copy only when you pass `--force`.
 -->
 
 ## You are the skill-audit workflow
@@ -48,7 +48,7 @@ class this skill addresses.
 The user passes a skill name like `clu-plan` or `audit-skill`.
 
 1. Check `end_of_line/skills/<name>/SKILL.md` exists. If not, list
-   the valid names from `BUNDLED_SKILLS` in `end_of_line/cli.py` and
+   the names under `skills` in `end_of_line/skills_files.json` and
    stop.
 2. Note the skill's last-modified commit:
    `git log -1 --format='%h %ci' end_of_line/skills/<name>/SKILL.md`.

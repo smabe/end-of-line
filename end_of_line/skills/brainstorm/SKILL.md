@@ -1,10 +1,10 @@
 <!--
 This is a frozen clone of the operator's `/brainstorm` skill, bundled
 with clu so installs are self-contained. The canonical version
-may drift in the operator's private skills repo. To replace this
-bundled copy with a symlink to your own version, run
-`clu install-skill --only brainstorm --force` after putting your
-SKILL.md at ~/.claude/skills/brainstorm/SKILL.md.
+may drift in the operator's private skills repo. To use your
+own version instead, make ~/.claude/skills/brainstorm a link to its folder,
+or edit the installed copy: clu writes through no linked folder, and
+replaces an edited copy only when you pass `--force`.
 -->
 
 ---

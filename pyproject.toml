@@ -19,8 +19,20 @@ include = ["end_of_line*"]
 
 [tool.setuptools.package-data]
 end_of_line = [
-    "skills/*/SKILL.md",
-    # Fingerprints of every SKILL.md clu has shipped. Without it in the
+    # Literal paths, never a pattern: a pattern over a skill's folder also
+    # ships caches and test data that happen to sit in the working tree.
+    # BEGIN skill files (scripts/gen_skill_manifest.py writes this from skills_files.json)
+    "skills/audit-skill/SKILL.md",
+    "skills/brainstorm/SKILL.md",
+    "skills/clu-monitor/SKILL.md",
+    "skills/clu-phase/SKILL.md",
+    "skills/clu-plan/SKILL.md",
+    "skills/clu-reply/SKILL.md",
+    "skills/plan/SKILL.md",
+    # END skill files
+    # The list itself. Without it in the wheel clu knows of no skill to install.
+    "skills_files.json",
+    # Fingerprints of every skill file clu has shipped. Without it in the
     # wheel, every installed copy reads as foreign and clu never repairs a
     # stale skill — silently, for exactly the users the feature is for.
     "skills_manifest.json",

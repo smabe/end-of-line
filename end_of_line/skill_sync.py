@@ -1,37 +1,37 @@
-"""Drift detection between clu's bundled skills and the installed copies.
+"""Drift detection, repair and install for clu's bundled skills.
 
-`scan()` is the whole surface: it reads `~/.claude/skills/<name>/SKILL.md` for
-each bundled skill and returns one `SkillStatus` per skill. It prints nothing,
-writes nothing, and decides no policy — three callers need the same facts and
-three different behaviours (doctor reports; `clu init` and `clu queue add`
-repair), so detection, policy and formatting are separate layers.
+A skill is the list of files `skills_files.json` gives for it, and is updated as
+one unit: if any file may not be written, none is. So is a group of skills
+listed there. `_apply()` says what a crash can still leave. `scan()` reads the
+installed copies under `~/.claude/skills/` and returns one `SkillStatus` per
+skill, with one `FileStatus` per file. It prints nothing, writes nothing, and
+decides no policy. `repair()` and `plan_install()`/`install()` are the two
+policies over those facts; the callers in `cli` do all the formatting.
 
-Two properties are separate on purpose:
+Three properties of a file are separate on purpose:
 
 * **placement** is what is actually on disk. It is decided with `is_symlink()`
-  BEFORE `exists()`, because `exists()` follows the link and reports a dangling
+  BEFORE the read, because a read follows the link and reports a dangling
   symlink as "nothing installed". A read that raises is `unreadable`, never
   silently treated as in sync.
 * **writable** is whether clu may safely write that path — a filesystem
   property, not a name. A target is unsafe when the leaf OR any parent
   component is a symlink, because a write then resolves into a directory clu
-  does not own. Note the parent case: for `~/.claude/skills/plan/SKILL.md` the
-  symlink is usually the *directory*, so a leaf-only check calls it writable
-  when it is not. The walk goes to the filesystem root — a symlinked `~` or
-  `~/.claude` is the same hazard one level up.
-
+  does not own. Note the parent case: the symlink is usually a *directory*, so
+  a leaf-only check calls the file behind it writable when it is not. The walk
+  goes to the filesystem root — a symlinked `~` or `~/.claude` is the same
+  hazard one level up.
 * **provenance** is whether clu wrote the installed bytes. It is a MEMBERSHIP
   test over two sources, never an equality test against one: the install
   record clu keeps in its own config dir, and `skills_manifest.json` — the
-  fingerprints of every SKILL.md version clu has released. One hash could only
-  ever say "differs"; two sources can tell an old clu copy apart from a hand
-  edit, which is the question a repair path has to answer. A copy installed
-  before the record existed is recognized by the manifest; a copy written by a
-  clu newer than the manifest is recognized by the record.
+  fingerprints of every version of every file clu has released. One hash could
+  only ever say "differs"; two sources can tell an old clu copy apart from a
+  hand edit, which is the question a repair path has to answer. A copy
+  installed before the record existed is recognized by the manifest; a copy
+  written by a clu newer than the manifest is recognized by the record.
 
-One `SKILL.md` per skill is the packaged unit (`pyproject.toml` ships
-`skills/*/SKILL.md` and nothing else), so this compares that one file rather
-than walking the directory. `tests/test_skill_sync.py` asserts the invariant.
+The same two sources name the files clu shipped once and no longer does, which
+is how an upgrade finds what to delete.
 """
 
 from __future__ import annotations
@@ -40,17 +40,18 @@ import hashlib
 import json
 import os
 import tempfile
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
 from importlib.resources import files
+from importlib.resources.abc import Traversable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from . import db
 
 # What is on disk at the target path.
-#   file       — a regular file, no symlink anywhere on its path to it
-#   link       — the SKILL.md itself is a symlink that resolves
+#   file       — a regular file; a parent folder may still be a symlink
+#   link       — the file itself is a symlink that resolves
 #   absent     — nothing there
 #   broken     — a symlink whose destination does not exist
 #   unreadable — something is there, but its bytes could not be read
@@ -79,6 +80,11 @@ RECORD_LOCK_TIMEOUT_S = 5.0
 # loader at a name that does not exist.
 MANIFEST_FILENAME = "skills_manifest.json"
 
+# The files of every bundled skill. This list is the only answer to "what does
+# clu ship": nothing walks a skill's folder, because an editable install is a
+# working tree and its folders hold files that were never meant to ship.
+FILE_LIST_FILENAME = "skills_files.json"
+
 # clu's own record of what it last wrote lives in the `skills` table of the
 # host database. It never goes inside a SKILL.md: a per-install stamp in the
 # file would make the installed copy differ from the bundled one by
@@ -86,25 +92,122 @@ MANIFEST_FILENAME = "skills_manifest.json"
 
 
 @dataclass(frozen=True)
-class SkillStatus:
-    """One skill's installed state. Facts only — no policy, no formatting."""
+class FileStatus:
+    """One file of a skill, as installed. Facts only.
 
-    name: str
+    `path` is relative to the skill's folder and uses `/`. `key` is what the
+    install record and the manifest call this file; see `file_key`. `mode` is
+    the permission bits the file ships with, not the installed file's.
+    `dropped` marks a file clu shipped once and no longer does; it is only
+    reported while something is still installed at its path.
+    """
+
+    key: str
+    skill: str
+    path: str
     target: Path
+    mode: int
     placement: Placement
     content: Content
     writable: bool
     provenance: Provenance
+    executable: bool
+    dropped: bool
+
+    @property
+    def current(self) -> bool:
+        """Nothing for clu to do. Of the mode only the executable bit counts:
+        a script that lost it is broken, while a file the operator's umask
+        made private works."""
+        if self.dropped:
+            return False
+        return self.content == "in_sync" and self.executable == bool(self.mode & 0o100)
 
 
-def installed_path(name: str) -> Path:
-    """Where clu installs `name`: `~/.claude/skills/<name>/SKILL.md`."""
-    return Path.home() / ".claude" / "skills" / name / SKILL_FILENAME
+@dataclass(frozen=True)
+class SkillStatus:
+    """One skill's installed state. Facts only — no policy, no formatting.
+
+    A skill IS its SKILL.md for the questions "is it installed?" and "did clu
+    write it?", so the single-file properties answer for that file; `files`
+    holds every file, SKILL.md included.
+    """
+
+    name: str
+    files: tuple[FileStatus, ...]
+
+    @property
+    def skill_md(self) -> FileStatus:
+        return next(f for f in self.files if f.path == SKILL_FILENAME)
+
+    @property
+    def target(self) -> Path:
+        return self.skill_md.target
+
+    @property
+    def placement(self) -> Placement:
+        return self.skill_md.placement
+
+    @property
+    def content(self) -> Content:
+        return self.skill_md.content
+
+    @property
+    def writable(self) -> bool:
+        return self.skill_md.writable
+
+    @property
+    def provenance(self) -> Provenance:
+        return self.skill_md.provenance
 
 
-def bundled_bytes(name: str) -> bytes:
-    """The bundled `SKILL.md` for `name`, as shipped in the package."""
-    return files("end_of_line").joinpath(f"skills/{name}/{SKILL_FILENAME}").read_bytes()
+def file_key(name: str, path: str) -> str:
+    """The name of one file in the install record and the manifest.
+
+    SKILL.md keeps the bare skill name, which is how every clu before
+    multi-file skills recorded it: any other spelling would turn each existing
+    install foreign.
+    """
+    return name if path == SKILL_FILENAME else f"{name}/{path}"
+
+
+def installed_path(name: str, path: str = SKILL_FILENAME) -> Path:
+    """Where clu installs a skill's file: `~/.claude/skills/<name>/<path>`."""
+    return Path.home() / ".claude" / "skills" / name / path
+
+
+def package_root() -> Traversable:
+    """Where the bundled skills and their data files live. The one place that
+    decides it, so a test can substitute a whole fixture bundle."""
+    return files("end_of_line")
+
+
+def _read_file_list() -> dict[str, Any]:
+    return json.loads(package_root().joinpath(FILE_LIST_FILENAME).read_text())
+
+
+def load_file_list() -> dict[str, dict[str, str]]:
+    """Every bundled skill's files, skill -> path -> octal mode."""
+    return {name: entry["files"] for name, entry in _read_file_list()["skills"].items()}
+
+
+def units(names: Iterable[str] | None = None) -> list[tuple[str, ...]]:
+    """What is installed and upgraded as one: each group, and each skill that
+    is in none. Naming one member of a group selects the whole group."""
+    data = _read_file_list()
+    member_of = {name: tuple(group) for group in data["groups"].values() for name in group}
+    chosen = data["skills"] if names is None else names
+    return list(dict.fromkeys(member_of.get(name, (name,)) for name in chosen))
+
+
+def bundled_skills() -> tuple[str, ...]:
+    """The name of every skill clu ships."""
+    return tuple(load_file_list())
+
+
+def bundled_bytes(name: str, path: str = SKILL_FILENAME) -> bytes:
+    """One file of the bundled skill `name`, as shipped in the package."""
+    return package_root().joinpath(f"skills/{name}/{path}").read_bytes()
 
 
 def is_writable_target(target: Path) -> bool:
@@ -143,7 +246,7 @@ def load_manifest() -> tuple[dict[str, list[str]], str | None]:
     which is what the reason string is for.
     """
     try:
-        raw = files("end_of_line").joinpath(MANIFEST_FILENAME).read_text()
+        raw = package_root().joinpath(MANIFEST_FILENAME).read_text()
     except OSError:
         return {}, None  # absent — the documented, correct degradation
     try:
@@ -165,7 +268,7 @@ def load_manifest() -> tuple[dict[str, list[str]], str | None]:
 
 
 def shipped_fingerprints() -> dict[str, list[str]]:
-    """Every SKILL.md version clu has released, name -> hex digests.
+    """Every version of every file clu has released, `file_key` -> hex digests.
 
     Degrades to `{}` rather than raising; `load_manifest()` is the variant that
     also reports WHY when the answer is empty.
@@ -174,7 +277,7 @@ def shipped_fingerprints() -> dict[str, list[str]]:
 
 
 def installed_record() -> dict[str, str]:
-    """What clu last wrote, name -> hex digest.
+    """What clu last wrote, `file_key` -> hex digest.
 
     An absent, locked, or newer-schema host database reads as `{}`. This is a
     cache of clu's own writes, not durable data — losing it degrades
@@ -198,8 +301,8 @@ def record_install(name: str, digest: str) -> None:
     _record_installs([(name, digest)])
 
 
-def _record_installs(pairs: Iterable[tuple[str, str]]) -> None:
-    """Remember a whole batch of writes in ONE transaction.
+def _record_installs(pairs: Iterable[tuple[str, str]], removed: Iterable[str] = ()) -> None:
+    """Remember a whole batch of writes and deletions in ONE transaction.
 
     A single `BEGIN IMMEDIATE` rather than a row at a time: two clu processes
     can reach here at once — a `clu queue add` repairing a skill while a `clu
@@ -225,87 +328,118 @@ def _record_installs(pairs: Iterable[tuple[str, str]]) -> None:
     `foreign` and refuses until the record is writable again.
     """
     rows = list(pairs)
-    if not rows:
+    gone = [(key,) for key in removed]
+    if not rows and not gone:
         return
     with db.host_conn(timeout_s=RECORD_LOCK_TIMEOUT_S) as conn:
         with db.write_txn(conn, timeout_s=RECORD_LOCK_TIMEOUT_S) as cur:
             cur.executemany("INSERT OR REPLACE INTO skills (name, digest) VALUES (?, ?)", rows)
+            cur.executemany("DELETE FROM skills WHERE name = ?", gone)
 
 
-def _provenance(
-    name: str,
-    installed: bytes | None,
-    record: dict[str, str],
-    manifest: dict[str, list[str]],
-) -> Provenance:
-    """Membership across BOTH sources, keyed by skill name.
+def _known_digests() -> tuple[dict[str, set[str]], set[str]]:
+    """Every fingerprint clu can vouch for, by case-folded `file_key`, and the
+    keys themselves as clu spelled them.
 
-    Never an equality test against the record alone: a user running two clu
-    versions against one home gets a record from the newer and a manifest from
-    the older, and either one on its own would call the other's copy foreign.
+    The UNION of the install record and the manifest, never one alone: a user
+    running two clu versions against one home gets a record from the newer and
+    a manifest from the older, and either one on its own would call the other's
+    copy foreign.
+
+    Case-folded because on a case-insensitive disk (the macOS default) a file
+    renamed only in case is still the old file at the new path, and it has to
+    be recognized there by the name it was shipped under.
     """
-    if installed is None:
-        return "absent"
-    d = digest(installed)
-    if record.get(name) == d or d in manifest.get(name, ()):
-        return "recognized"
-    return "foreign"
+    manifest, record = shipped_fingerprints(), installed_record()
+    known: dict[str, set[str]] = {}
+    for key, hashes in manifest.items():
+        known.setdefault(key.casefold(), set()).update(hashes)
+    for key, recorded in record.items():
+        known.setdefault(key.casefold(), set()).add(recorded)
+    return known, {*manifest, *record}
 
 
-def _classify(name: str, target: Path) -> tuple[Placement, Content, bytes | None]:
+def _classify(target: Path, bundled: bytes | None) -> tuple[Placement, Content, bytes | None]:
     """Placement, content and the installed bytes for one target.
 
-    `is_symlink()` before `exists()`. The bytes come back so the caller can
+    `is_symlink()` before the read. The bytes come back so the caller can
     fingerprint them without a second read — a re-read would also let the file
     change between the comparison and the hash.
     """
     link = target.is_symlink()
     if link and not target.exists():
         return "broken", "unknown", None
-    if not link and not target.exists():
-        return "absent", "unknown", None
     try:
         installed = target.read_bytes()
+    except FileNotFoundError:
+        return "absent", "unknown", None
     except OSError:
-        # Permissions, a directory where a file belongs, an I/O error. The
-        # previous check swallowed this and reported the skill as in sync.
+        # Permissions, a directory where a file belongs, a file where a parent
+        # folder belongs, an I/O error. Never "absent": that would tell a
+        # caller the path is free to write.
         return "unreadable", "unknown", None
-    same = installed == bundled_bytes(name)
+    same = installed == bundled
     return ("link" if link else "file"), ("in_sync" if same else "differs"), installed
 
 
 def scan(names: Iterable[str] | None = None) -> list[SkillStatus]:
     """Classify each named skill's installed copy. Defaults to every bundled
-    skill, in `BUNDLED_SKILLS` order. Read-only: creates no directories."""
-    # Imported here rather than at module scope: cli imports this module.
-    from .cli import BUNDLED_SKILLS
-
+    skill, in the order `skills_files.json` lists them. Read-only: creates no
+    directories."""
     if names is None:
-        names = BUNDLED_SKILLS
+        names = bundled_skills()
     else:
         # Validate up front so an unbundled name fails the SAME way whether or
         # not something happens to be installed at its path. Without this the
         # bundled read raises only when the installed read succeeded first,
         # which makes a caller's typo look like a filesystem problem.
         names = list(names)
-        unknown = [n for n in names if n not in BUNDLED_SKILLS]
+        unknown = [n for n in names if n not in bundled_skills()]
         if unknown:
             raise ValueError(f"not bundled clu skills: {', '.join(sorted(unknown))}")
-    # Both provenance sources are read once per scan, not once per skill.
-    record = installed_record()
-    manifest = shipped_fingerprints()
+    known, keys = _known_digests()  # read once per scan, not once per file
+    listed = load_file_list()
+
+    def status(name: str, path: str) -> FileStatus:
+        target = installed_path(name, path)
+        key = file_key(name, path)
+        dropped = path not in listed[name]
+        placement, content, installed = _classify(
+            target, None if dropped else bundled_bytes(name, path)
+        )
+        provenance: Provenance = "absent"
+        if installed is not None:
+            shipped = digest(installed) in known.get(key.casefold(), ())
+            provenance = "recognized" if shipped else "foreign"
+        return FileStatus(
+            key=key,
+            skill=name,
+            path=path,
+            target=target,
+            mode=0 if dropped else int(listed[name][path], 8),
+            placement=placement,
+            content=content,
+            writable=is_writable_target(target),
+            provenance=provenance,
+            executable=installed is not None and bool(target.stat().st_mode & 0o100),
+            dropped=dropped,
+        )
+
     out: list[SkillStatus] = []
     for name in names:
-        target = installed_path(name)
-        placement, content, installed = _classify(name, target)
+        # Compared case-folded: a listed file's own old spelling is not a
+        # dropped file, and deleting it would delete the listed one.
+        current = {path.casefold() for path in listed[name]}
+        shipped = {k.removeprefix(f"{name}/") for k in keys if k.startswith(f"{name}/")}
+        gone = sorted(path for path in shipped if path.casefold() not in current)
+        dropped = [status(name, path) for path in gone]
         out.append(
             SkillStatus(
-                name=name,
-                target=target,
-                placement=placement,
-                content=content,
-                writable=is_writable_target(target),
-                provenance=_provenance(name, installed, record, manifest),
+                name,
+                (
+                    *(status(name, p) for p in listed[name]),
+                    *(f for f in dropped if f.placement != "absent"),
+                ),
             )
         )
     return out
@@ -315,109 +449,292 @@ def scan(names: Iterable[str] | None = None) -> list[SkillStatus]:
 class RepairResult:
     """What `repair()` wrote, and what it declined to touch.
 
-    `refused` is `(name, reason)`; the reason is one of:
+    `updated` holds skill names. `refused` is `(file_key, reason)`, the files
+    that kept their skill, and its group, from being updated; the reason is
+    one of:
 
     * `foreign` — the bytes match no version clu ever shipped, so somebody
       edited them. Reported rather than silently skipped: overwriting is the
       one thing repair must never do here, and a skipped edit the operator
       never hears about is how they end up believing a stale skill is current.
-    * `symlink` — a symlink on the target's path (or a dangling one where the
-      skill should be). clu will not write through one, and will not "warn and
-      write anyway" either.
+    * `symlink` — a symlink on the file's path. clu will not write through
+      one, and will not "warn and write anyway" either.
     * `unreadable` — the installed bytes could not be read, so there is
       nothing to compare and nothing to attribute.
+    * `missing` — a member of an installed group is not installed.
     """
 
     updated: list[str]
     refused: list[tuple[str, str]]
 
 
+def file_problem(f: FileStatus) -> str | None:
+    """Why repair may not replace this file, or None when it may."""
+    if f.placement == "unreadable":
+        return "unreadable"
+    if f.placement == "broken" or not f.writable:
+        return "symlink"
+    if f.provenance == "foreign" and f.content == "differs":
+        return "foreign"
+    return None
+
+
+def stale_files(members: Iterable[SkillStatus]) -> list[FileStatus]:
+    """The files repair has to write or delete in one unit's installed skills.
+
+    Empty when the only thing left is an edited copy of a dropped file: it
+    holds an upgrade back, but with nothing to upgrade it is just a file the
+    operator kept.
+    """
+    installed = [s for s in members if s.placement != "absent"]
+    stale = [f for s in installed for f in s.files if not f.current]
+    return [] if all(f.dropped and file_problem(f) for f in stale) else stale
+
+
+def repair_problems(members: Sequence[SkillStatus]) -> list[tuple[str, str]]:
+    """Why repair leaves this whole unit alone, as `(file_key, reason)`.
+
+    Empty when repair may go ahead or has nothing to do. `members` is one of
+    `units()`, scanned.
+    """
+    problems: dict[str, str] = {}
+    for f in stale_files(members):
+        if is_writable_target(installed_path(f.skill).parent):
+            if reason := file_problem(f):
+                problems[f.key] = reason
+        else:
+            # The skill's folder is the link, or something above it is: one
+            # finding about the skill, not the same one for each of its files.
+            problems[f.skill] = "symlink"
+    # Only when clu installed one of them: a skill of the operator's own that
+    # shares a member's name does not mean they ever wanted the group.
+    if any(s.provenance == "recognized" or s.content == "in_sync" for s in members):
+        problems |= {s.name: "missing" for s in members if s.placement == "absent"}
+    return list(problems.items())
+
+
 def repair(names: Iterable[str] | None = None) -> RepairResult:
-    """Bring every recognized, writable installed skill up to the bundled copy.
+    """Bring every installed skill clu can vouch for up to the bundled copy.
 
-    Two gates, both necessary, neither sufficient:
-
-    * `provenance == "recognized"` — clu wrote these bytes, so replacing them
-      loses nothing. A `foreign` copy holds somebody's edit and is reported.
-    * `writable` — no symlink anywhere on the path. Keyed on the filesystem
-      property, never on `placement`: the symlink is usually the skill
-      DIRECTORY, which leaves the leaf a regular file reading `placement ==
-      "file"`, so a placement-keyed guard never fires on the shape this exists
-      to refuse.
+    Works on one unit at a time (a skill, or a group of them), and a unit with
+    any `repair_problems` is left exactly as it is: half an upgrade is a
+    SKILL.md naming files that are not there.
 
     Nothing installed is nothing to repair — this refreshes, it does not
-    install, so `absent` is silent rather than a finding. An in-sync copy is
-    silent too, whatever else is true of it: nothing is being skipped.
+    install, so an absent skill is silent rather than a finding. It does put
+    back a missing file of an installed skill. A current copy is silent too,
+    whatever else is true of it: nothing is being skipped.
 
-    Writes are atomic per file and the sidecar is written ONCE for the whole
-    run. If a write raises, the skills already written are still recorded on
-    the way out — an unrecorded write reads as `foreign` next time, which
-    would make repair refuse its own output forever.
+    The install record is written ONCE for the whole run. If a write raises,
+    what was already written is still recorded on the way out — an unrecorded
+    write reads as `foreign` next time, which would make repair refuse its own
+    output forever.
     """
-    written: list[tuple[str, str]] = []
+    receipt = Receipt()
     updated: list[str] = []
     refused: list[tuple[str, str]] = []
     try:
-        for s in scan(names):
-            if s.placement == "absent" or s.content == "in_sync":
+        chosen = units(names)
+        by_name = {s.name: s for s in scan([name for unit in chosen for name in unit])}
+        for unit in chosen:
+            members = [by_name[name] for name in unit]
+            problems = repair_problems(members)
+            if problems:
+                refused += problems
                 continue
-            if s.placement == "broken":
-                refused.append((s.name, "symlink"))
+            stale = stale_files(members)
+            if unsafe := _apply(stale, receipt, lambda f: is_writable_target(f.target)):
+                refused.append((unsafe.key, "symlink"))
                 continue
-            if s.placement == "unreadable":
-                refused.append((s.name, "unreadable"))
-                continue
-            if not s.writable:
-                refused.append((s.name, "symlink"))
-                continue
-            if s.provenance != "recognized":
-                refused.append((s.name, "foreign"))
-                continue
-            payload = bundled_bytes(s.name)
-            if not _write_atomic(s.target, payload):
-                refused.append((s.name, "symlink"))
-                continue
-            written.append((s.name, digest(payload)))
-            updated.append(s.name)
+            changed = {f.skill for f in stale}
+            updated += [name for name in unit if name in changed]
     finally:
-        if written:
-            _record_installs(written)
+        receipt.save()
     return RepairResult(updated=updated, refused=refused)
 
 
-def _write_atomic(target: Path, payload: bytes) -> bool:
-    """Replace `target`'s bytes in one step. False when the path became unsafe.
+@dataclass(frozen=True)
+class InstallPlan:
+    """What `clu install-skill` will do to one unit, or why it will not.
+
+    With any `problems` the unit is left alone. A reason is one of:
+
+    * `symlink` — a linked folder would carry the write somewhere else, such
+      as a checkout the operator did not name.
+    * `blocked` — something that is not a file is in the file's place, or in
+      its folder's place.
+    * `foreign` — somebody else wrote or edited it.
+    * `unreadable` — it could not be read, so nobody can say whose it is.
+
+    `--force` overrides the last two only. For a dropped file it does so by
+    keeping the file: clu never deletes one it does not recognize, and `kept`
+    names each one that stays behind.
+    """
+
+    unit: tuple[str, ...]
+    files: tuple[FileStatus, ...]
+    problems: tuple[tuple[FileStatus, str], ...]
+    kept: tuple[FileStatus, ...]
+
+
+def plan_install(names: Iterable[str] | None, *, force: bool) -> list[InstallPlan]:
+    """Decide, before anything is written, what installing `names` does.
+
+    Unlike `repair` this writes every listed file, current ones included: an
+    explicit install is also how a wrong mode or a lost record is put right.
+    """
+    chosen = units(names)
+    by_name = {s.name: s for s in scan([name for unit in chosen for name in unit])}
+    plans: list[InstallPlan] = []
+    for unit in chosen:
+        every = [f for name in unit for f in by_name[name].files]
+        files_ = [f for f in every if not f.dropped]
+        problems = [(f, reason) for f in files_ if (reason := _install_problem(f, force))]
+        # As in `repair`: a leftover holds an upgrade back, not a reinstall of
+        # what is already there.
+        upgrade = not all(f.current for f in files_)
+        kept: list[FileStatus] = []
+        for f in (f for f in every if f.dropped):
+            reason = _leftover_problem(f)
+            if reason is None:
+                files_.append(f)
+            elif force or not upgrade:
+                kept.append(f)
+            else:
+                problems.append((f, reason))
+        plans.append(InstallPlan(unit, tuple(files_), tuple(problems), tuple(kept)))
+    return plans
+
+
+def _install_problem(f: FileStatus, force: bool) -> str | None:
+    if not _lands_in_place(f):
+        return "symlink"
+    # `os.path`, because `Path.is_file()` raises on a folder clu may not enter.
+    if f.placement == "unreadable" and not os.path.isfile(f.target):
+        return "blocked"
+    if force:
+        return None
+    if f.placement == "unreadable":
+        return "unreadable"
+    # A link in the file's own place is replaced, never written through, so
+    # neither it nor what it points at is lost.
+    if f.placement == "file" and f.provenance == "foreign" and f.content == "differs":
+        return "foreign"
+    return None
+
+
+def _leftover_problem(f: FileStatus) -> str | None:
+    """Why clu may not delete this dropped file, or None when it may."""
+    if f.placement in ("link", "broken") or not _lands_in_place(f):
+        return "symlink"
+    if f.placement == "unreadable":
+        return "unreadable"
+    return None if f.provenance == "recognized" else "foreign"
+
+
+def _lands_in_place(f: FileStatus) -> bool:
+    """Whether writing this file ends up in the skill's own folder, and that
+    folder inside `~/.claude/skills`.
+
+    Looser than `is_writable_target`, which refuses a link anywhere on the
+    path: a linked `~/.claude` is fine for an install the operator asked for.
+    """
+    folder = installed_path(f.skill).parent
+    landing, root = folder.resolve(), folder.parent.resolve()
+    if landing != root and root not in landing.parents:
+        return False
+    return f.target.parent.resolve() == (landing / f.path).parent
+
+
+def install(plan: InstallPlan) -> Receipt:
+    """Carry out a plan that has no problems. The caller saves the receipt.
+
+    Raises `OSError` when a file cannot be written; see `_apply` for why the
+    installed copy is then still the old one.
+    """
+    receipt = Receipt()
+    if unsafe := _apply(plan.files, receipt, _lands_in_place):
+        raise OSError(f"{unsafe.target.parent} has become a link to somewhere else")
+    return receipt
+
+
+@dataclass
+class Receipt:
+    """What has been written and deleted so far, for the install record."""
+
+    written: dict[str, str] = field(default_factory=dict)
+    removed: list[str] = field(default_factory=list)
+
+    def save(self) -> None:
+        _record_installs(self.written.items(), self.removed)
+
+
+def _apply(
+    files_: Sequence[FileStatus],
+    receipt: Receipt,
+    safe: Callable[[FileStatus], bool],
+) -> FileStatus | None:
+    """Write and delete one unit's files. Returns the file whose path became
+    unsafe, in which case nothing changed.
+
+    Every new file is first written beside its target, for the whole unit, and
+    only then are they moved into place. Whatever can go wrong with a write (a
+    read-only folder, a full disk) goes wrong before any installed file has
+    changed, so no member of a group is upgraded without the others. Only a
+    crash between two of the final moves can leave a mix, and the next repair
+    completes it.
+
+    SKILL.md goes last, and deletions after it: until SKILL.md is replaced the
+    old version still has every file it names.
 
     `os.replace` onto the leaf, never unlink-then-write: it leaves no window
     in which the file is absent, and onto a symlinked leaf it replaces the
     LINK rather than writing through to whatever it points at.
+    """
+    # Checked again here because `scan()` looked earlier and the filesystem can
+    # change in between, and before the first temporary file: `mkstemp` inside
+    # a symlinked folder has already written where clu was refusing to.
+    for f in files_:
+        if not safe(f):
+            return f
+    staged: list[tuple[FileStatus, str, str]] = []
+    try:
+        writes = [f for f in files_ if not f.dropped]
+        for f in sorted(writes, key=lambda f: f.path == SKILL_FILENAME):
+            payload = bundled_bytes(f.skill, f.path)
+            f.target.parent.mkdir(parents=True, exist_ok=True)
+            staged.append((f, _write_beside(f.target, payload, f.mode), digest(payload)))
+        for f, temp, written in staged:
+            os.replace(temp, f.target)
+            receipt.written[f.key] = written
+    finally:
+        for _, temp, _ in staged:
+            Path(temp).unlink(missing_ok=True)
+    for f in files_:
+        if f.dropped:
+            # Two recorded spellings are one file on a case-insensitive disk.
+            f.target.unlink(missing_ok=True)
+            receipt.removed.append(f.key)
+    return None
 
-    The write-safety re-check lives here because `scan()` computed `writable`
-    earlier and the filesystem can change in between — and it has to precede
-    `mkstemp`, not merely `os.replace`: `mkstemp(dir=...)` inside a symlinked
-    parent has already written into the directory clu was refusing to touch.
+
+def _write_beside(target: Path, payload: bytes, mode: int) -> str:
+    """Write `payload` to a temporary file next to `target`; returns its path.
 
     `dir=` is not optional. Without it the temp file lands in the system temp
     dir, which is a different filesystem from `~` on plenty of setups, and
     `os.replace` across filesystems raises.
     """
-    if not is_writable_target(target):
-        return False
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=target.name + ".",
-        suffix=".tmp",
-        dir=str(target.parent),
-    )
+    fd, temp = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=str(target.parent))
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(payload)
             fh.flush()
+            # `mkstemp` creates 0600, and nothing else would put back an
+            # executable bit the packaging or an older clu dropped.
+            os.fchmod(fh.fileno(), mode)
             os.fsync(fh.fileno())
-        os.replace(tmp_name, target)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except FileNotFoundError:
-            pass
+    except BaseException:
+        os.unlink(temp)
         raise
-    return True
+    return temp

@@ -15,6 +15,7 @@ Validation: none yet
 
 ## Entry conditions
 - p6 done: the tree has run the operator's real workflow.
+- p4 done: LICENSE and every third-party notice are in the tree that is published.
 - The machine's skill links point at this checkout. `main` starts with the same tree as `dev`, so switching the checkout to it changes no live file. `landing.branch` becomes `main`. Before that, plan-skill has no linked worktree or branch holding work that is not on `dev`, because the two branches share no history.
 
 ## Work
