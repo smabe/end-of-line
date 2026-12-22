@@ -5,10 +5,11 @@
 Approval provenance: operator, "Approved pending the audit", given to the question whether they approve and whether to start once the audit is clean. The audit closed clean the same day, and no repair changed what was approved.
 **Authored at: 97a1ed577e76d7c2b21779024f2221f26ae5018a**
 Current: p1 (5df1e6b), p2 (plan-skill 3a517c0) and p3 (plan-skill aef4d8f) committed; p8 (16ba127) and p4 (plan-skill c4d946b) committed, with one check of p4 open: a real Codex receipt in HealthData's gate; p5 committed (plan-skill 0e20957)
-Read: `plans/plan-skill-p6.md`
-Next: p10's proof on GitHub, which waits for the operator's two steps there; p11 is complete. p9 is complete (end-of-line 86cbff0); p6 is complete (abe-skills aa35e6f), and p7 is published (plan-skill `main` f74e62b) and passes on Linux and macOS
-Blockers: none for p1 to p4; later operator steps are listed below
-Validation: none yet
+Read: `plans/plan-skill-p10.md`
+Next: the operator merges https://github.com/smabe/end-of-line/pull/125, then decides whether to ship the plan. All eleven phases are built: p9 (86cbff0), p10 (307d449, proven on GitHub on 2026-12-22) and p11 (057f45d) in end-of-line, p6 in abe-skills (aa35e6f, not pushed), and p7 published
+Blockers: none
+Operator, 2026-12-22: names of the operator's other projects and plans stay out of this public repository, and a plan lives in the project that creates it, never in plan-skill. The unpushed commits were rewritten for this before the push.
+Validation: per phase, in each shard
 Other source baseline: abe-skills `753412f` (clean). plan-skill does not exist yet.
 Operator answers, 2026-12-21: O1 the review kit was written by the operator together with David Pizzano (https://github.com/DPizzano), and publishing what is based on it is approved, with credit. O2 end-of-line goes under MIT. O3 the work may edit abe-skills in its own worktree.
 O4 answered 2026-12-21: Orca is opt-in; the other three choices are accepted (no old history, linked folders, the one-time worktree question). O5 answered 2026-12-21: no waits and wakeups on the laptop, so nothing polls; p11 lists on request and checks once at login. Operator, 2026-12-21, asked whether they approve and whether to start once the audit is clean: "Approved pending the audit".

@@ -3,11 +3,12 @@
 Phase p10 makes a push to plan-skill's main open a pull request in end-of-line that updates clu's copy, with the test result in it.
 
 ## Current state
-Current: built, reviewed and committed in end-of-line; not pushed. `notify-clu.yml` is written in the plan-skill worktree `~/projects/plan-skill-worktrees/notify-clu` (branch `notify-clu`), not committed. The proof on GitHub is open
-Next: after the two operator steps, push end-of-line's `main`; then in plan-skill commit, land and push `notify-clu.yml` (expect a green refresh run and no pull request), then the two proof changes one by one
-Blockers: two GitHub settings only the operator can make, needed for Done criteria: the token as the secret `CLU_REFRESH_TOKEN` in plan-skill, and pull requests from Actions in end-of-line; asked 2026-12-21
+Current: complete, except that the operator has not yet merged the first pull request. End-of-line's main was pushed at 057f45d and plan-skill's at 0b6d630 (`notify-clu.yml`), cfb8a2c and dd3206c (the two real changes)
+Next: the operator reviews and merges https://github.com/smabe/end-of-line/pull/125
+Blockers: none
 Operator, 2026-12-21: "let's go with the automated sync when ready", then told which pushes that covers: end-of-line's local commits of this plan with this phase, and in plan-skill the `notify-clu.yml` commit and two small real changes
 Validation: 2675 tests pass on macOS (Python 3.14 and 3.11) and in a Linux container (3.11); basedpyright, ruff, actionlint and the manifest check pass. The workflow's own scripts ran in a Linux container against local copies and a stand-in for `gh`. The script run by hand on macOS gave the same Git tree. Codex approved after two rounds
+Proof on GitHub, 2026-12-22: the push of `notify-clu.yml` alone gave two green runs and no pull request (run 51072889962). The first change opened #125, ready for review, with four passed checks (run 51073473599). The second updated #125 in place and put `skills/auto-review/NOTICE.md` in the wheel (run 51074671328). In clean clones, the script run by hand on dd3206c gave no difference from the pull request's branch. Codex approved the three plan-skill commits; for the third it first asked for the full license text in the notice
 
 ## Locked decisions
 - plan-skill starts the refresh through `workflow_dispatch` when its main changes; end-of-line does not poll on a schedule. GitHub disables schedules in public repos after 60 days without activity, and end-of-line had gone 107 days without a push.
